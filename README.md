@@ -71,6 +71,26 @@ To compute and display the intersection of two nodesets
     assert_eq!(inter.to_string(), "node[10,12,14]");
 ```
 
+To add nodes to a set as they become known, for instance as they complete a
+task, collect them in a `NodeSetBuilder`. Nodes can be pushed in any order and
+the set is only sorted and folded when it is requested:
+
+```rust
+    use nodeset::{NodeSet, NodeSetBuilder};
+
+    let mut builder = NodeSetBuilder::new();
+    for node in ["node3", "node1", "node2"] {
+        builder.push(node).unwrap();
+    }
+    let done: NodeSet = builder.into_nodeset();
+    assert_eq!(done.to_string(), "node[1-3]");
+
+    // Keep adding nodes to the same set
+    let mut builder = done.into_builder();
+    builder.push("node[4-5]").unwrap();
+    assert_eq!(builder.into_nodeset().to_string(), "node[1-5]");
+```
+
 To build only the Rust library without the `ns` command-line dependencies:
 
 ```bash

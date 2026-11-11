@@ -2,7 +2,7 @@ use super::config::Resolver;
 use super::nodeset::NodeSetDimensions;
 use crate::collections::idset::IdRangeProduct;
 use crate::collections::nodeset::IdSetKind;
-use crate::collections::nodeset::UnionBuilder;
+use crate::collections::nodeset::NodeSetBuilder;
 use crate::idrange::{
     AffixIdRangeStep, IdRange, IdRangeBuilder, IdRangeOffset, IdRangeStep, SingleId,
 };
@@ -86,7 +86,7 @@ impl<'a> Parser<'a> {
                         }
 
                         let Some(mut union) = union else {
-                            return (Some(UnionBuilder::from(t.0)), t.1, false);
+                            return (Some(NodeSetBuilder::from(t.0)), t.1, false);
                         };
 
                         let Some(op) = op else {
@@ -115,7 +115,7 @@ impl<'a> Parser<'a> {
                     if err {
                         Err(NodeSetParseError::Generic(i.to_string()))
                     } else {
-                        Ok(union.map(UnionBuilder::into_nodeset).unwrap_or_default())
+                        Ok(union.map(NodeSetBuilder::into_nodeset).unwrap_or_default())
                     }
                 },
             ),
@@ -301,7 +301,7 @@ impl<'a> Parser<'a> {
                             return Ok(NodeSet::lazy());
                         };
 
-                        let mut union = UnionBuilder::from(NodeSet::lazy());
+                        let mut union = NodeSetBuilder::from(NodeSet::lazy());
 
                         #[auto_enum(Iterator)]
                         let sources = match &sources {

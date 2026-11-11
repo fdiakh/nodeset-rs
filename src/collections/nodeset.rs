@@ -7,6 +7,7 @@ use crate::idrange::RangeStepError;
 use crate::Resolver;
 use crate::{IdSet, IdSetIter};
 use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 use std::fmt;
 
 /// An unordered collection of nodes indexed in one or more dimensions.
@@ -203,6 +204,48 @@ where
         self
     }
 
+    /// Adds the nodes of a nodeset expression such as `node1` or
+    /// `node[1-5],login2` to the set
+    ///
+    /// Groups are resolved with the global resolver. The set is left
+    /// unchanged if the expression is invalid.
+    ///
+    /// A `NodeSetBuilder` is faster when many nodes are added before the set
+    /// is used.
+    pub fn insert(&mut self, nodes: &str) -> Result<(), NodeSetParseError> {
+        self.union_with(&nodes.parse()?);
+
+        Ok(())
+    }
+
+    /// Returns a builder which holds the nodes of the set, to add many nodes
+    /// to it
+    pub fn into_builder(self) -> NodeSetBuilder<T> {
+        NodeSetBuilder::from(self)
+    }
+
+    /// Adds the nodes of `other` to the set
+    fn union_with(&mut self, other: &Self) {
+        for (dimname, oset) in other.bases.iter() {
+            match (self.bases.get_mut(dimname), oset) {
+                (None, _) => {
+                    self.bases.insert(dimname.clone(), oset.clone());
+                }
+                (Some(IdSetKind::None), IdSetKind::None) => {}
+                (Some(IdSetKind::Single(set)), IdSetKind::Single(oset)) => set.union_with(oset),
+                (Some(IdSetKind::Multiple(set)), IdSetKind::Multiple(oset)) => {
+                    set.extend(oset);
+                    if !self.lazy {
+                        set.fold();
+                    }
+                }
+                _ => {
+                    panic!("Mismatched set kinds");
+                }
+            }
+        }
+    }
+
     /// Returns a new set containing elements found in `self` and `other`
     pub fn union(&self, other: &Self) -> Self {
         let mut dimnames = BTreeMap::<NodeSetDimensions, IdSetKind<T>>::new();
@@ -351,23 +394,62 @@ where
     }
 }
 
-/// A union of node sets under construction
+/// A node set under construction
 ///
-/// Node sets can be added in any order without sorting the union each time:
-/// its ranges are sorted and deduplicated once, when it is turned into a
-/// `NodeSet`.
-#[derive(Debug)]
-pub(crate) struct UnionBuilder<T>
+/// Nodes can be added in any order and at a low cost, as the set is only
+/// sorted and folded when the builder is turned into a `NodeSet`. This makes
+/// it the fastest way to add many nodes which are not known upfront:
+///
+/// ```rust
+/// use nodeset::{NodeSet, NodeSetBuilder};
+///
+/// fn main() -> Result<(), Box<dyn std::error::Error>> {
+///     let mut builder = NodeSetBuilder::new();
+///     for node in ["node3", "node1", "node[5-6]", "node2"] {
+///         builder.push(node)?;
+///     }
+///     let nodes: NodeSet = builder.into_nodeset();
+///     assert_eq!(nodes.to_string(), "node[1-3,5-6]");
+///
+///     // Adding nodes to an existing set
+///     let mut builder = nodes.into_builder();
+///     builder.push("node4")?;
+///     assert_eq!(builder.into_nodeset().to_string(), "node[1-6]");
+///
+///     Ok(())
+/// }
+/// ```
+#[derive(Debug, Clone)]
+pub struct NodeSetBuilder<T = crate::IdRangeList>
 where
     T: IdRange,
 {
-    /// The union of the sets added so far, except for the ids held in `ranges`
+    /// The nodes added so far, except for the ids held in `ranges`
     set: NodeSet<T>,
     /// Ids to add to one-dimensional ranges of `set`
     ranges: BTreeMap<NodeSetDimensions, T::Builder>,
+    /// Dimensions of the multi-dimensional ranges of `set` which have to be
+    /// folded
+    unfolded: BTreeSet<NodeSetDimensions>,
 }
 
-impl<T> From<NodeSet<T>> for UnionBuilder<T>
+impl NodeSetBuilder<crate::IdRangeList> {
+    /// Returns a builder which holds no node
+    pub fn new() -> Self {
+        Self::default()
+    }
+}
+
+impl<T> Default for NodeSetBuilder<T>
+where
+    T: IdRange,
+{
+    fn default() -> Self {
+        Self::from(NodeSet::default())
+    }
+}
+
+impl<T> From<NodeSet<T>> for NodeSetBuilder<T>
 where
     T: IdRange,
 {
@@ -375,16 +457,37 @@ where
         Self {
             set,
             ranges: BTreeMap::new(),
+            unfolded: BTreeSet::new(),
         }
     }
 }
 
-impl<T> UnionBuilder<T>
+impl<T> From<NodeSetBuilder<T>> for NodeSet<T>
 where
     T: IdRange,
 {
-    /// Adds elements from `other` to the union
-    pub(crate) fn extend(&mut self, other: &NodeSet<T>) {
+    fn from(builder: NodeSetBuilder<T>) -> Self {
+        builder.into_nodeset()
+    }
+}
+
+impl<T> NodeSetBuilder<T>
+where
+    T: IdRange,
+{
+    /// Adds the nodes of a nodeset expression such as `node1` or
+    /// `node[1-5],login2`
+    ///
+    /// Groups are resolved with the global resolver. Nothing is added if the
+    /// expression is invalid.
+    pub fn push(&mut self, nodes: &str) -> Result<(), NodeSetParseError> {
+        self.extend(&nodes.parse()?);
+
+        Ok(())
+    }
+
+    /// Adds the nodes of `other`
+    pub fn extend(&mut self, other: &NodeSet<T>) {
         for (dimname, oset) in other.bases.iter() {
             match oset {
                 IdSetKind::None => {
@@ -407,7 +510,12 @@ where
                     None => {
                         self.set.bases.insert(dimname.clone(), oset.clone());
                     }
-                    Some(IdSetKind::Multiple(set)) => set.extend(products),
+                    Some(IdSetKind::Multiple(set)) => {
+                        set.extend(products);
+                        if !self.set.lazy && !self.unfolded.contains(dimname) {
+                            self.unfolded.insert(dimname.clone());
+                        }
+                    }
                     Some(_) => {
                         panic!("Mismatched set kinds");
                     }
@@ -416,14 +524,21 @@ where
         }
     }
 
-    /// Returns the union as a `NodeSet` which is in lazy mode if the set the
-    /// builder was created from was
-    ///
-    /// Multi-dimensional ranges are not folded.
-    pub(crate) fn into_nodeset(mut self) -> NodeSet<T> {
+    /// Returns the set of all the nodes which were added
+    pub fn into_nodeset(mut self) -> NodeSet<T> {
         for (dimname, builder) in self.ranges {
             match self.set.bases.get_mut(&dimname) {
-                Some(IdSetKind::Single(range)) => *range = range.union(&builder.build()),
+                Some(IdSetKind::Single(range)) => range.union_with(&builder.build()),
+                _ => {
+                    panic!("Mismatched set kinds");
+                }
+            }
+        }
+        for dimname in self.unfolded {
+            match self.set.bases.get_mut(&dimname) {
+                Some(IdSetKind::Multiple(set)) => {
+                    set.fold();
+                }
                 _ => {
                     panic!("Mismatched set kinds");
                 }
@@ -648,6 +763,8 @@ mod tests {
         test_nodeset_parse_operators,
         test_rangeset_parse_operators,
         test_nodeset_late_fold,
+        test_nodeset_builder,
+        test_nodeset_insert,
         test_nodeset_multiple_bases,
         test_nodeset_unsorted,
         test_nodeset_sorted,
@@ -1042,15 +1159,52 @@ mod tests {
         let id1: NodeSet<T> = "a[1-2]b[1-2]".parse().unwrap();
         let id2: NodeSet<T> = "a[1-2]b[1-4]".parse().unwrap();
         let id3: NodeSet<T> = "a1b1".parse().unwrap();
-        let mut union = UnionBuilder::from(id1);
-        union.extend(&id2);
+        let mut builder = id1.into_builder();
+        builder.extend(&id2);
 
-        let mut union = UnionBuilder::from(union.into_nodeset().difference(&id3));
-        union.extend(&id3);
+        let mut builder = builder.into_nodeset().difference(&id3).into_builder();
+        builder.extend(&id3);
 
-        let mut id4 = union.into_nodeset();
-        id4.fold();
+        let id4 = builder.into_nodeset();
         assert_eq!(id4.to_string(), "a[1-2]b[1-4]",);
+    }
+
+    fn test_nodeset_builder<T: IdRange>() {
+        let mut builder = NodeSetBuilder::<T>::default();
+        builder.push("a3").unwrap();
+        builder.push("a1,b[1-2]c1").unwrap();
+        builder.extend(&"a2,b[1-2]c2".parse().unwrap());
+        assert!(builder.push("a[1-").is_err());
+
+        let ns = builder.into_nodeset();
+        assert_eq!(ns.to_string(), "a[1-3],b[1-2]c[1-2]");
+
+        let mut builder = ns.into_builder();
+        builder.push("a0").unwrap();
+        assert_eq!(NodeSet::from(builder).to_string(), "a[0-3],b[1-2]c[1-2]");
+
+        assert!(NodeSetBuilder::<T>::default().into_nodeset().is_empty());
+    }
+
+    fn test_nodeset_insert<T: IdRange>() {
+        let mut ns: NodeSet<T> = "a[1-3,7-9]".parse().unwrap();
+
+        for (nodes, expected) in [
+            ("a5", "a[1-3,5,7-9]"),
+            ("a4", "a[1-5,7-9]"),
+            ("a6", "a[1-9]"),
+            ("a2", "a[1-9]"),
+            ("a0", "a[0-9]"),
+            ("a[10-12],b1", "a[0-12],b1"),
+            ("c1d1", "a[0-12],b1,c1d1"),
+            ("c1d2", "a[0-12],b1,c1d[1-2]"),
+        ] {
+            ns.insert(nodes).unwrap();
+            assert_eq!(ns.to_string(), expected);
+        }
+
+        assert!(ns.insert("a[1-").is_err());
+        assert_eq!(ns.to_string(), "a[0-12],b1,c1d[1-2]");
     }
 
     fn test_nodeset_multiple_bases<T: IdRange>() {

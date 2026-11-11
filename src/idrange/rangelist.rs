@@ -30,6 +30,16 @@ impl IdRange for IdRangeList {
         self.combine(other, |a, b| a || b)
     }
 
+    fn union_with(&mut self, other: &Self) {
+        if let [index] = other.indexes[..] {
+            if let Err(pos) = self.indexes.binary_search(&index) {
+                self.indexes.insert(pos, index);
+            }
+        } else {
+            *self = self.union(other);
+        }
+    }
+
     fn intersection(&self, other: &Self) -> Self {
         self.combine(other, |a, b| a && b)
     }

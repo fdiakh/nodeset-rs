@@ -47,6 +47,30 @@ impl IdRange for IdRangeIntervals {
         self.combine(other, |a, b| a || b)
     }
 
+    fn union_with(&mut self, other: &Self) {
+        let [start, end] = other.bounds[..] else {
+            *self = self.union(other);
+            return;
+        };
+
+        // The interval is merged with the ones it overlaps or touches: an
+        // odd number of bounds before a position means that it is inside an
+        // interval or right after its last index
+        let mut first = self.bounds.partition_point(|&bound| bound < start);
+        let mut last = self.bounds.partition_point(|&bound| bound <= end);
+        let mut merged = [start, end];
+        if first % 2 == 1 {
+            first -= 1;
+            merged[0] = self.bounds[first];
+        }
+        if last % 2 == 1 {
+            merged[1] = self.bounds[last];
+            last += 1;
+        }
+
+        self.bounds.splice(first..last, merged);
+    }
+
     fn intersection(&self, other: &Self) -> Self {
         self.combine(other, |a, b| a && b)
     }
@@ -559,6 +583,33 @@ mod tests {
         assert_eq!(intervals(&all.difference(&inner)), vec![(0, 2), (6, 9)]);
         assert_eq!(all.intersection(&inner), inner);
         assert_eq!(all.union(&inner), all);
+    }
+
+    #[test]
+    fn test_union_with() {
+        let a = set(&[(0, 4), (10, 14)]);
+
+        for (added, expected) in [
+            ((7, 7), vec![(0, 4), (7, 7), (10, 14)]),
+            ((20, 22), vec![(0, 4), (10, 14), (20, 22)]),
+            ((5, 5), vec![(0, 5), (10, 14)]),
+            ((9, 9), vec![(0, 4), (9, 14)]),
+            ((15, 16), vec![(0, 4), (10, 16)]),
+            ((5, 9), vec![(0, 14)]),
+            ((2, 3), vec![(0, 4), (10, 14)]),
+            ((3, 12), vec![(0, 14)]),
+            ((0, 30), vec![(0, 30)]),
+        ] {
+            let mut range = a.clone();
+            range.union_with(&set(&[added]));
+            assert_eq!(intervals(&range), expected);
+        }
+
+        let mut range = IdRangeIntervals::new();
+        range.union_with(&set(&[(3, 3)]));
+        range.union_with(&set(&[(0, 1), (5, 6)]));
+        range.union_with(&IdRangeIntervals::new());
+        assert_eq!(intervals(&range), vec![(0, 1), (3, 3), (5, 6)]);
     }
 
     #[test]
