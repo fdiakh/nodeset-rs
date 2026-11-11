@@ -161,6 +161,11 @@ where
     fn num_axis(&self) -> usize {
         self.ranges.len()
     }
+
+    /// Returns the ranges of all axes but the given one
+    fn other_axes(&self, axis: usize) -> impl Iterator<Item = &T> {
+        self.ranges[..axis].iter().chain(&self.ranges[axis + 1..])
+    }
 }
 
 impl<T> Display for IdRangeProduct<T>
@@ -250,7 +255,15 @@ where
                     _ => continue,
                 }
             }
-            std::cmp::Ordering::Equal
+
+            // Products which start with the same ids are ordered by all
+            // their ids so that the result does not depend on their initial
+            // order
+            a.iter()
+                .zip(b.iter())
+                .map(|(ai, bi)| ai.iter().cmp(bi.iter()))
+                .find(|ordering| ordering.is_ne())
+                .unwrap_or(std::cmp::Ordering::Equal)
         });
     }
 
@@ -431,80 +444,54 @@ where
 
     /// Merge products with common ranges.
     fn merge(&mut self) {
-        let mut dellst = vec![false; self.products.len()];
-        let mut merge_axis = self.products[0].num_axis();
-        let mut merged = 0;
+        if self.products.len() < 2 {
+            return;
+        }
+        let num_axis = self.products[0].num_axis();
+
         // Prioritize merging axis per axis from the last to the first
-        while merge_axis > 0 {
-            merge_axis -= 1;
-            let mut idx1 = 0;
-            while idx1 + 1 < self.products.len() {
-                let mut done = false;
-                if dellst[idx1] {
-                    idx1 += 1;
-                    continue;
-                }
-                let mut merged_range: Option<T::Builder> = None;
-                let mut idx2 = idx1 + 1;
-                while idx2 < self.products.len() {
-                    if dellst[idx2] {
-                        idx2 += 1;
-                        continue;
-                    }
+        for merge_axis in (0..num_axis).rev() {
+            trace!("Merging products which only differ in axis {merge_axis}");
 
-                    let mut mergeable = true;
+            // Products which only differ in the merge axis end up next to
+            // each other
+            self.products
+                .sort_unstable_by(|a, b| a.other_axes(merge_axis).cmp(b.other_axes(merge_axis)));
+
+            let mut merged: Vec<IdRangeProduct<T>> = Vec::with_capacity(self.products.len());
+            let mut union: Option<T::Builder> = None;
+            for product in std::mem::take(&mut self.products) {
+                match merged.last_mut() {
+                    Some(last)
+                        if last
+                            .other_axes(merge_axis)
+                            .eq(product.other_axes(merge_axis)) =>
                     {
-                        let p2 = &self.products[idx2];
-                        let p1 = &self.products[idx1];
-                        trace!("try merge p1: {p1} with p2: {p2} on axis {merge_axis}");
-                        for (i, (r1, r2)) in p1.iter().zip(p2.iter()).enumerate() {
-                            if i != merge_axis && r1 != r2 {
-                                trace!("Axis {i} differs but we need to merge on axis {merge_axis}: abort");
-                                mergeable = false;
-
-                                if i < merge_axis && r2.first() > r1.first() {
-                                    trace!("Other products cannot intersect with us");
-                                    done = true;
-                                }
-                                break;
-                            }
-                        }
-                    }
-                    if mergeable {
-                        trace!("Merge both products which only differ in axis {merge_axis}");
-                        merged_range
+                        union
                             .get_or_insert_with(|| {
                                 let mut builder = T::Builder::default();
-                                builder.extend(&self.products[idx1].ranges[merge_axis]);
+                                builder.extend(&last.ranges[merge_axis]);
                                 builder
                             })
-                            .extend(&self.products[idx2].ranges[merge_axis]);
-                        dellst[idx2] = true;
-                        merged += 1;
+                            .extend(&product.ranges[merge_axis]);
                     }
-                    if done {
-                        break;
+                    Some(last) => {
+                        if let Some(builder) = union.take() {
+                            last.ranges[merge_axis] = builder.build();
+                        }
+                        merged.push(product);
                     }
-                    idx2 += 1
+                    None => merged.push(product),
                 }
-                if let Some(builder) = merged_range {
-                    self.products[idx1].ranges[merge_axis] = builder.build();
-                }
-                idx1 += 1;
             }
+            if let (Some(builder), Some(last)) = (union, merged.last_mut()) {
+                last.ranges[merge_axis] = builder.build();
+            }
+
+            self.products = merged;
         }
 
-        let mut orig_products = Vec::with_capacity(self.products.len() - merged);
-
-        std::mem::swap(&mut self.products, &mut orig_products);
-
-        self.products.extend(
-            orig_products
-                .into_iter()
-                .enumerate()
-                .filter(|(i, _)| !dellst[*i])
-                .map(|(_, p)| p),
-        );
+        self.sort(0);
     }
 
     pub fn fold(&mut self) -> &mut Self {
