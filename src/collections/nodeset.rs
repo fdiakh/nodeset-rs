@@ -599,230 +599,274 @@ pub enum NodeSetParseError {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::idrange::IdRangeList;
+    use crate::idrange::{IdRangeList, IdRangeTree};
 
-    fn parse_to_fold(ns: &str) -> Result<String, NodeSetParseError> {
-        ns.parse::<NodeSet<IdRangeList>>().map(|ns| ns.to_string())
+    /// Defines tests which call test functions with each range implementation
+    macro_rules! range_tests {
+        ($($test:ident),* $(,)?) => {
+            $(
+                mod $test {
+                    #[test]
+                    fn list() {
+                        super::$test::<super::IdRangeList>();
+                    }
+
+                    #[test]
+                    fn tree() {
+                        super::$test::<super::IdRangeTree>();
+                    }
+                }
+            )*
+        };
     }
 
-    fn parse_to_vec(ns: &str) -> Result<Vec<String>, NodeSetParseError> {
-        ns.parse::<NodeSet<IdRangeList>>().map(|ns| {
+    range_tests!(
+        test_nodeset_empty,
+        test_nodeset_parse,
+        test_rangeset_parse,
+        test_rangeset_parse_affix,
+        test_rangeset_nodeset_parse,
+        test_nodeset_parse_with_suffix_component,
+        test_nodeset_parse_with_affix_id,
+        test_nodeset_intersect,
+        test_nodeset_overflow,
+        test_nodeset_overflow_affix,
+        test_nodeset_zero_step,
+        test_nodeset_symmetric_diff,
+        test_nodeset_len,
+        test_nodeset_fold,
+        test_nodeset_iter,
+        test_nodeset_padded,
+        test_nodeset_fold_digit_boundaries,
+        test_nodeset_parse_operators,
+        test_rangeset_parse_operators,
+        test_nodeset_late_fold,
+        test_nodeset_multiple_bases,
+        test_nodeset_unsorted,
+        test_nodeset_sorted,
+    );
+
+    fn parse_to_fold<T: IdRange>(ns: &str) -> Result<String, NodeSetParseError> {
+        ns.parse::<NodeSet<T>>().map(|ns| ns.to_string())
+    }
+
+    fn parse_to_vec<T: IdRange>(ns: &str) -> Result<Vec<String>, NodeSetParseError> {
+        ns.parse::<NodeSet<T>>().map(|ns| {
             let mut r: Vec<_> = ns.iter().collect();
             r.sort();
             r
         })
     }
 
-    #[test]
-    fn test_nodeset_empty() {
-        let id1: NodeSet<IdRangeList> = "".parse().unwrap();
+    fn test_nodeset_empty<T: IdRange>() {
+        let id1: NodeSet<T> = "".parse().unwrap();
         assert!(id1.is_empty());
 
-        let id1: NodeSet<IdRangeList> = "x[1-2],b".parse().unwrap();
-        let id2: NodeSet<IdRangeList> = "x[3-4],c".parse().unwrap();
+        let id1: NodeSet<T> = "x[1-2],b".parse().unwrap();
+        let id2: NodeSet<T> = "x[3-4],c".parse().unwrap();
 
         assert!(id1.intersection(&id2).is_empty());
     }
 
-    #[test]
-    fn test_nodeset_parse() {
-        let id1: NodeSet<IdRangeList> = "x[1-10/2,5]y[1-7]z3,x[1-10/2,5]y[1-7]z2".parse().unwrap();
-        let id2: NodeSet<IdRangeList> = "x[2-5]y7z[2,3]".parse().unwrap();
+    fn test_nodeset_parse<T: IdRange>() {
+        let id1: NodeSet<T> = "x[1-10/2,5]y[1-7]z3,x[1-10/2,5]y[1-7]z2".parse().unwrap();
+        let id2: NodeSet<T> = "x[2-5]y7z[2,3]".parse().unwrap();
 
         assert_eq!(id1.to_string(), "x[1,3,5,7,9]y[1-7]z[2-3]");
         assert_eq!(id2.to_string(), "x[2-5]y7z[2-3]");
         assert_eq!(id1.intersection(&id2).to_string(), "x[3,5]y7z[2-3]");
     }
 
-    #[test]
-    fn test_rangeset_parse() {
-        let id1: NodeSet<IdRangeList> = "12,3".parse().unwrap();
-        let id2: NodeSet<IdRangeList> = "0-10/2,3".parse().unwrap();
+    fn test_rangeset_parse<T: IdRange>() {
+        let id1: NodeSet<T> = "12,3".parse().unwrap();
+        let id2: NodeSet<T> = "0-10/2,3".parse().unwrap();
 
         assert_eq!(id1.to_string(), "3,12");
         assert_eq!(id2.to_string(), "0,2-4,6,8,10");
         assert_eq!(id1.intersection(&id2).to_string(), "3");
 
-        assert_eq!(parse_to_vec("[1,2]").unwrap(), vec!["1", "2"]);
+        assert_eq!(parse_to_vec::<T>("[1,2]").unwrap(), vec!["1", "2"]);
     }
 
-    #[test]
-    fn test_rangeset_parse_affix() {
-        assert_eq!(parse_to_vec("50[01,20]").unwrap(), vec!["5001", "5020"]);
-        assert_eq!(parse_to_vec("[01,2]50").unwrap(), vec!["0150", "250"]);
+    fn test_rangeset_parse_affix<T: IdRange>() {
         assert_eq!(
-            parse_to_vec("05[1,10]05").unwrap(),
+            parse_to_vec::<T>("50[01,20]").unwrap(),
+            vec!["5001", "5020"]
+        );
+        assert_eq!(parse_to_vec::<T>("[01,2]50").unwrap(), vec!["0150", "250"]);
+        assert_eq!(
+            parse_to_vec::<T>("05[1,10]05").unwrap(),
             vec!["051005", "05105",]
         );
-        assert!(parse_to_vec("05[1,10]05[0]").is_err());
-        assert!(parse_to_vec("[1][0]").is_err());
+        assert!(parse_to_vec::<T>("05[1,10]05[0]").is_err());
+        assert!(parse_to_vec::<T>("[1][0]").is_err());
     }
 
-    #[test]
-    fn test_rangeset_nodeset_parse() {
-        assert_eq!(parse_to_vec("1,2a").unwrap(), vec!["1", "2a"]);
+    fn test_rangeset_nodeset_parse<T: IdRange>() {
+        assert_eq!(parse_to_vec::<T>("1,2a").unwrap(), vec!["1", "2a"]);
 
-        assert_eq!(parse_to_vec("1-2a").unwrap(), vec!["1-2a"]);
+        assert_eq!(parse_to_vec::<T>("1-2a").unwrap(), vec!["1-2a"]);
 
-        assert_eq!(parse_to_vec("0-4/20a").unwrap(), vec!["0-4/20a"]);
+        assert_eq!(parse_to_vec::<T>("0-4/20a").unwrap(), vec!["0-4/20a"]);
         assert_eq!(
-            parse_to_vec("0-4/2,0a").unwrap(),
+            parse_to_vec::<T>("0-4/2,0a").unwrap(),
             vec!["0", "0a", "2", "4",]
         );
     }
 
-    #[test]
-    fn test_nodeset_parse_with_suffix_component() {
-        assert_eq!(parse_to_fold("a[1-3]_e,a4_e").unwrap(), "a[1-4]_e");
+    fn test_nodeset_parse_with_suffix_component<T: IdRange>() {
+        assert_eq!(parse_to_fold::<T>("a[1-3]_e,a4_e").unwrap(), "a[1-4]_e");
         assert_eq!(
-            parse_to_vec("a[1-3]_e,a4_e").unwrap(),
+            parse_to_vec::<T>("a[1-3]_e,a4_e").unwrap(),
             vec!["a1_e", "a2_e", "a3_e", "a4_e"]
         );
 
         assert_eq!(
-            parse_to_fold("a[10-11]b[2-3]_cd").unwrap(),
+            parse_to_fold::<T>("a[10-11]b[2-3]_cd").unwrap(),
             "a[10-11]b[2-3]_cd"
         );
         assert_eq!(
-            parse_to_vec("a[10-11]b[2-3]_cd").unwrap(),
+            parse_to_vec::<T>("a[10-11]b[2-3]_cd").unwrap(),
             vec!["a10b2_cd", "a10b3_cd", "a11b2_cd", "a11b3_cd"]
         );
     }
 
-    #[test]
-    fn test_nodeset_parse_with_affix_id() {
+    fn test_nodeset_parse_with_affix_id<T: IdRange>() {
         assert_eq!(
-            parse_to_vec("a10[1-3]").unwrap(),
+            parse_to_vec::<T>("a10[1-3]").unwrap(),
             vec!["a101", "a102", "a103"]
         );
 
         assert_eq!(
-            parse_to_vec("a[1-3]10").unwrap(),
+            parse_to_vec::<T>("a[1-3]10").unwrap(),
             vec!["a110", "a210", "a310"]
         );
 
         assert_eq!(
-            parse_to_vec("a10[1-3]10").unwrap(),
+            parse_to_vec::<T>("a10[1-3]10").unwrap(),
             vec!["a10110", "a10210", "a10310"]
         );
 
         assert_eq!(
-            parse_to_vec("a00[1-3]00").unwrap(),
+            parse_to_vec::<T>("a00[1-3]00").unwrap(),
             vec!["a00100", "a00200", "a00300"]
         );
 
         assert_eq!(
-            parse_to_vec("a20[0-100/20]5").unwrap(),
+            parse_to_vec::<T>("a20[0-100/20]5").unwrap(),
             vec!["a2005", "a201005", "a20205", "a20405", "a20605", "a20805"]
         );
 
         assert_eq!(
-            parse_to_vec("a02[0-100/20]05").unwrap(),
+            parse_to_vec::<T>("a02[0-100/20]05").unwrap(),
             vec!["a02005", "a0210005", "a022005", "a024005", "a026005", "a028005",]
         );
     }
 
-    #[test]
-    fn test_nodeset_intersect() {
-        let id1: NodeSet<IdRangeList> = "x[1-10/2,5]y[1-7]z3,x[1-10/2,5]y[1-7]z2".parse().unwrap();
-        let id2: NodeSet<IdRangeList> = "x[2-5]y7z[2,3]".parse().unwrap();
+    fn test_nodeset_intersect<T: IdRange>() {
+        let id1: NodeSet<T> = "x[1-10/2,5]y[1-7]z3,x[1-10/2,5]y[1-7]z2".parse().unwrap();
+        let id2: NodeSet<T> = "x[2-5]y7z[2,3]".parse().unwrap();
 
         assert_eq!(id1.intersection(&id2).fold().to_string(), "x[3,5]y7z[2-3]");
 
-        let id1: NodeSet<IdRangeList> = "a1 a2".parse().unwrap();
-        let id2: NodeSet<IdRangeList> = "b1 b2".parse().unwrap();
+        let id1: NodeSet<T> = "a1 a2".parse().unwrap();
+        let id2: NodeSet<T> = "b1 b2".parse().unwrap();
 
         assert!(id1.intersection(&id2).is_empty(),);
     }
 
-    #[test]
-    fn test_nodeset_overflow() {
-        assert!(parse_to_vec("a10000000000").is_err());
-        assert!(parse_to_vec("a[9999999999-10000000000]").is_err());
-        assert_eq!(parse_to_vec("a3183856184").unwrap(), vec!["a3183856184"]);
-        assert!(parse_to_vec("a03183856185").is_err());
-        assert!(parse_to_vec("a[3183856184-3183856185]").is_err());
-        assert!(parse_to_vec("a00000000000").is_err());
-        assert_eq!(parse_to_vec("a0000000000").unwrap(), vec!["a0000000000"]);
+    fn test_nodeset_overflow<T: IdRange>() {
+        assert!(parse_to_vec::<T>("a10000000000").is_err());
+        assert!(parse_to_vec::<T>("a[9999999999-10000000000]").is_err());
         assert_eq!(
-            parse_to_vec("a[3183856183-3183856184]").unwrap(),
+            parse_to_vec::<T>("a3183856184").unwrap(),
+            vec!["a3183856184"]
+        );
+        assert!(parse_to_vec::<T>("a03183856185").is_err());
+        assert!(parse_to_vec::<T>("a[3183856184-3183856185]").is_err());
+        assert!(parse_to_vec::<T>("a00000000000").is_err());
+        assert_eq!(
+            parse_to_vec::<T>("a0000000000").unwrap(),
+            vec!["a0000000000"]
+        );
+        assert_eq!(
+            parse_to_vec::<T>("a[3183856183-3183856184]").unwrap(),
             vec!["a3183856183", "a3183856184"]
         );
         assert_eq!(
-            parse_to_vec("a[3183856170-3183856184/10]").unwrap(),
+            parse_to_vec::<T>("a[3183856170-3183856184/10]").unwrap(),
             vec!["a3183856170", "a3183856180"]
         );
 
         assert_eq!(
-            parse_to_vec("a[3183856170-3183856184/2000000000]").unwrap(),
+            parse_to_vec::<T>("a[3183856170-3183856184/2000000000]").unwrap(),
             vec!["a3183856170"]
         );
-        assert!(parse_to_vec("a[3183856170-3183856184/20000000000]").is_err(),);
+        assert!(parse_to_vec::<T>("a[3183856170-3183856184/20000000000]").is_err(),);
     }
 
-    #[test]
-    fn test_nodeset_overflow_affix() {
-        assert!(parse_to_vec("a10000[0,1]00000").is_err());
-        assert!(parse_to_vec("a00000[0,1]00000").is_err());
+    fn test_nodeset_overflow_affix<T: IdRange>() {
+        assert!(parse_to_vec::<T>("a10000[0,1]00000").is_err());
+        assert!(parse_to_vec::<T>("a00000[0,1]00000").is_err());
         assert_eq!(
-            parse_to_vec("n000000000[0-0]").unwrap(),
+            parse_to_vec::<T>("n000000000[0-0]").unwrap(),
             vec!["n0000000000"]
         );
-        assert!(parse_to_vec("n000000000[0-10]").is_err());
+        assert!(parse_to_vec::<T>("n000000000[0-10]").is_err());
         assert_eq!(
-            parse_to_fold("n00000000[0-10]").unwrap(),
+            parse_to_fold::<T>("n00000000[0-10]").unwrap(),
             "n[000000000-000000009,0000000010]"
         );
 
         assert_eq!(
-            parse_to_fold("n31838561[0-84]").unwrap(),
+            parse_to_fold::<T>("n31838561[0-84]").unwrap(),
             "n[318385610-318385619,3183856110-3183856184]"
         );
 
-        assert_eq!("a318385[0-61]84".parse::<NodeSet>().unwrap().len(), 62);
-        assert!(parse_to_fold("a318385[0-62]84").is_err());
-        assert!(parse_to_fold("a318385[0-61]85").is_err());
+        assert_eq!("a318385[0-61]84".parse::<NodeSet<T>>().unwrap().len(), 62);
+        assert!(parse_to_fold::<T>("a318385[0-62]84").is_err());
+        assert!(parse_to_fold::<T>("a318385[0-61]85").is_err());
 
-        assert_eq!("a[3183855-3183856]84".parse::<NodeSet>().unwrap().len(), 2);
         assert_eq!(
-            parse_to_vec("a[31838560-31838561]84").unwrap(),
+            "a[3183855-3183856]84".parse::<NodeSet<T>>().unwrap().len(),
+            2
+        );
+        assert_eq!(
+            parse_to_vec::<T>("a[31838560-31838561]84").unwrap(),
             vec!["a3183856084", "a3183856184"]
         );
     }
 
-    #[test]
-    fn test_nodeset_zero_step() {
+    fn test_nodeset_zero_step<T: IdRange>() {
         for ns in ["a[1-5/0]", "[1-5/0]"] {
             assert!(matches!(
-                parse_to_fold(ns),
+                parse_to_fold::<T>(ns),
                 Err(NodeSetParseError::RangeError(RangeStepError::ZeroStep))
             ));
         }
     }
 
-    #[test]
-    fn test_nodeset_symmetric_diff() {
-        let id1: NodeSet<IdRangeList> = "x[1-10/2,5]y[1-7]z3,x[1-10/2,5]y[1-7]z2".parse().unwrap();
-        let id2: NodeSet<IdRangeList> = "x[2-5]y7z[2,3]".parse().unwrap();
+    fn test_nodeset_symmetric_diff<T: IdRange>() {
+        let id1: NodeSet<T> = "x[1-10/2,5]y[1-7]z3,x[1-10/2,5]y[1-7]z2".parse().unwrap();
+        let id2: NodeSet<T> = "x[2-5]y7z[2,3]".parse().unwrap();
 
         assert_eq!(
             id1.symmetric_difference(&id2).fold().to_string(),
             "x[1,7,9]y[1-7]z[2-3],x[2,4]y7z[2-3],x[3,5]y[1-6]z[2-3]"
         );
 
-        let id1: NodeSet<IdRangeList> = "a1 b1 a2".parse().unwrap();
-        let id2: NodeSet<IdRangeList> = "b1 a2 a3".parse().unwrap();
+        let id1: NodeSet<T> = "a1 b1 a2".parse().unwrap();
+        let id2: NodeSet<T> = "b1 a2 a3".parse().unwrap();
 
         assert_eq!(id1.symmetric_difference(&id2).to_string(), "a[1,3]");
     }
 
-    #[test]
-    fn test_nodeset_len() {
-        let id1: NodeSet<IdRangeList> = "a b".parse().unwrap();
-        let id2: NodeSet<IdRangeList> = "a[0-9]b".parse().unwrap();
-        let id3: NodeSet<IdRangeList> = "a[0-9]b[0-8]".parse().unwrap();
-        let id4: NodeSet<IdRangeList> = "a[0-10000] b[0-100]".parse().unwrap();
-        let id5: NodeSet<IdRangeList> = "a[00-20]".parse().unwrap();
+    fn test_nodeset_len<T: IdRange>() {
+        let id1: NodeSet<T> = "a b".parse().unwrap();
+        let id2: NodeSet<T> = "a[0-9]b".parse().unwrap();
+        let id3: NodeSet<T> = "a[0-9]b[0-8]".parse().unwrap();
+        let id4: NodeSet<T> = "a[0-10000] b[0-100]".parse().unwrap();
+        let id5: NodeSet<T> = "a[00-20]".parse().unwrap();
 
         assert_eq!(id1.len(), 2);
         assert_eq!(id2.len(), 10);
@@ -831,125 +875,166 @@ mod tests {
         assert_eq!(id5.len(), 21);
     }
 
-    #[test]
-    fn test_nodeset_fold() {
+    fn test_nodeset_fold<T: IdRange>() {
         assert_eq!(
-            parse_to_fold("a[1-10/2,5]b[1-7]c3,a[1-10/2,5]b[1-7]c2").unwrap(),
+            parse_to_fold::<T>("a[1-10/2,5]b[1-7]c3,a[1-10/2,5]b[1-7]c2").unwrap(),
             "a[1,3,5,7,9]b[1-7]c[2-3]"
         );
         assert_eq!(
-            parse_to_fold("a[0-10]b[0-10],a[0-20]b[0-10]").unwrap(),
+            parse_to_fold::<T>("a[0-10]b[0-10],a[0-20]b[0-10]").unwrap(),
             "a[0-20]b[0-10]"
         );
         assert_eq!(
-            parse_to_fold("x[0-10]y[0-10],x[8-18]y[8-18],x[11-18]y[0-7]").unwrap(),
+            parse_to_fold::<T>("x[0-10]y[0-10],x[8-18]y[8-18],x[11-18]y[0-7]").unwrap(),
             "x[0-7]y[0-10],x[8-18]y[0-18]"
         );
     }
 
-    #[test]
-    fn test_nodeset_iter() {
+    fn test_nodeset_iter<T: IdRange>() {
         assert_eq!(
-            parse_to_vec("a[1-2]b[1-2]").unwrap(),
+            parse_to_vec::<T>("a[1-2]b[1-2]").unwrap(),
             vec!["a1b1", "a1b2", "a2b1", "a2b2"]
         );
     }
 
-    #[test]
-    fn test_nodeset_padded() {
+    fn test_nodeset_padded<T: IdRange>() {
         assert_eq!(
-            parse_to_fold("a01 a02 a9 a0 a00 a1 a09 a10").unwrap(),
+            parse_to_fold::<T>("a01 a02 a9 a0 a00 a1 a09 a10").unwrap(),
             "a[0-1,9,00-02,09-10]"
         );
 
         assert_eq!(
-            parse_to_fold("n[001-999] n[1000]").unwrap(),
+            parse_to_fold::<T>("n[001-999] n[1000]").unwrap(),
             "n[001-999,1000]"
         );
 
         assert_eq!(
-            parse_to_fold("n[000-999] n[1000] n1001 n0 n1").unwrap(),
+            parse_to_fold::<T>("n[000-999] n[1000] n1001 n0 n1").unwrap(),
             "n[0-1,000-999,1000-1001]"
         );
 
         assert_eq!(
-            parse_to_fold("n[0000-1000] n[1000-10000] n1001 n1 n00").unwrap(),
+            parse_to_fold::<T>("n[0000-1000] n[1000-10000] n1001 n1 n00").unwrap(),
             "n[1,00,0000-9999,10000]"
         );
 
         assert_eq!(
-            parse_to_fold("n[0000000000-0000000001]").unwrap(),
+            parse_to_fold::<T>("n[0000000000-0000000001]").unwrap(),
             "n[0000000000-0000000001]"
         );
 
-        assert_eq!(parse_to_fold("a9,a010").unwrap(), "a[9,010]");
-        assert_eq!(parse_to_fold("a99,a0100").unwrap(), "a[99,0100]");
+        assert_eq!(parse_to_fold::<T>("a9,a010").unwrap(), "a[9,010]");
+        assert_eq!(parse_to_fold::<T>("a99,a0100").unwrap(), "a[99,0100]");
         assert_eq!(
-            parse_to_fold("a[8-9],a[010-011]").unwrap(),
+            parse_to_fold::<T>("a[8-9],a[010-011]").unwrap(),
             "a[8-9,010-011]"
         );
 
-        assert_eq!(parse_to_fold("a0500000000").unwrap(), "a0500000000");
-        assert_eq!(parse_to_vec("a0500000000").unwrap(), vec!["a0500000000"]);
+        assert_eq!(parse_to_fold::<T>("a0500000000").unwrap(), "a0500000000");
+        assert_eq!(
+            parse_to_vec::<T>("a0500000000").unwrap(),
+            vec!["a0500000000"]
+        );
 
         assert_eq!(
-            parse_to_fold("a0999999999,a999999999").unwrap(),
+            parse_to_fold::<T>("a0999999999,a999999999").unwrap(),
             "a[999999999,0999999999]"
         );
 
-        let ns: NodeSet = "a[0999999998-1000000001]".parse().unwrap();
+        let ns: NodeSet<T> = "a[0999999998-1000000001]".parse().unwrap();
         assert_eq!(ns.to_string(), "a[0999999998-1000000001]");
         assert_eq!(ns.len(), 4);
     }
 
-    #[test]
-    fn test_nodeset_parse_operators() {
+    fn test_nodeset_fold_digit_boundaries<T: IdRange>() {
+        for folded in [
+            "a[9-10]",
+            "a[09-10]",
+            "a[99-100]",
+            "a[099-100]",
+            "a[8-11]",
+            "a[0-1005]",
+            "a[0-9,00-99]",
+            "a[5-9,00-05]",
+            "a[9,00-10]",
+            "a[08-99,100]",
+            "a[0999999998-1000000001]",
+            "a[3183856183-3183856184]",
+        ] {
+            assert_eq!(parse_to_fold::<T>(folded).unwrap(), folded);
+        }
+
         assert_eq!(
-            parse_to_fold("node[0-10] - (node[0-5] + node[7-8], node9 node10)").unwrap(),
+            "a[8-11]"
+                .parse::<NodeSet<T>>()
+                .unwrap()
+                .iter()
+                .collect::<Vec<_>>(),
+            vec!["a8", "a9", "a10", "a11"]
+        );
+        assert_eq!("a[5-9,00-05]".parse::<NodeSet<T>>().unwrap().len(), 11);
+    }
+
+    fn test_nodeset_parse_operators<T: IdRange>() {
+        assert_eq!(
+            parse_to_fold::<T>("node[0-10] - (node[0-5] + node[7-8], node9 node10)").unwrap(),
             "node6"
         );
-        assert_eq!(parse_to_fold("node[1-2] ^ node[2-3]").unwrap(), "node[1,3]");
-        assert_eq!(parse_to_fold("node[1-2]^node[2-3]").unwrap(), "node[1,3]");
-
-        assert_eq!(parse_to_fold("node[1-2] ! node[2-3]").unwrap(), "node1");
-        assert_eq!(parse_to_fold("node[1-2]!node[2-3]").unwrap(), "node1");
-        assert_eq!(parse_to_fold("node[1-2] - node[2-3]").unwrap(), "node1");
+        assert_eq!(
+            parse_to_fold::<T>("node[1-2] ^ node[2-3]").unwrap(),
+            "node[1,3]"
+        );
+        assert_eq!(
+            parse_to_fold::<T>("node[1-2]^node[2-3]").unwrap(),
+            "node[1,3]"
+        );
 
         assert_eq!(
-            parse_to_vec("node[1-2]-node[2-3]").unwrap(),
+            parse_to_fold::<T>("node[1-2] ! node[2-3]").unwrap(),
+            "node1"
+        );
+        assert_eq!(parse_to_fold::<T>("node[1-2]!node[2-3]").unwrap(), "node1");
+        assert_eq!(
+            parse_to_fold::<T>("node[1-2] - node[2-3]").unwrap(),
+            "node1"
+        );
+
+        assert_eq!(
+            parse_to_vec::<T>("node[1-2]-node[2-3]").unwrap(),
             vec!["node1-node2", "node1-node3", "node2-node2", "node2-node3"]
         );
     }
 
-    #[test]
-    fn test_rangeset_parse_operators() {
-        assert_eq!(parse_to_fold("[0-10] - ([0-5] + [7-8],9 10)").unwrap(), "6");
-        assert_eq!(parse_to_fold("0-10 - (0-5 + 7-8,9 10)").unwrap(), "6");
-        assert_eq!(parse_to_fold("1-2 ^ 2-3").unwrap(), "1,3");
-        assert_eq!(parse_to_fold("[1-2] ^ [2-3]").unwrap(), "1,3");
-        assert_eq!(parse_to_fold("[1-2]^[2-3]").unwrap(), "1,3");
-        assert_eq!(parse_to_fold("1-2^2-3").unwrap(), "1,3");
-
-        assert_eq!(parse_to_fold("1-2 ! 2-3").unwrap(), "1");
-        assert_eq!(parse_to_fold("[1-2] ! [2-3]").unwrap(), "1");
-        assert_eq!(parse_to_fold("1-2 ! 2-3").unwrap(), "1");
-        assert_eq!(parse_to_fold("[1-2] ! [2-3]").unwrap(), "1");
-        assert_eq!(parse_to_fold("1-2!2-3").unwrap(), "1");
-        assert_eq!(parse_to_fold("[1-2]![2-3]").unwrap(), "1");
-
-        assert_eq!(parse_to_fold("1-2 - 2-3").unwrap(), "1");
-        assert_eq!(parse_to_fold("[1-2] - [2-3]").unwrap(), "1");
+    fn test_rangeset_parse_operators<T: IdRange>() {
         assert_eq!(
-            parse_to_vec("[1-2]-[2-3]").unwrap(),
+            parse_to_fold::<T>("[0-10] - ([0-5] + [7-8],9 10)").unwrap(),
+            "6"
+        );
+        assert_eq!(parse_to_fold::<T>("0-10 - (0-5 + 7-8,9 10)").unwrap(), "6");
+        assert_eq!(parse_to_fold::<T>("1-2 ^ 2-3").unwrap(), "1,3");
+        assert_eq!(parse_to_fold::<T>("[1-2] ^ [2-3]").unwrap(), "1,3");
+        assert_eq!(parse_to_fold::<T>("[1-2]^[2-3]").unwrap(), "1,3");
+        assert_eq!(parse_to_fold::<T>("1-2^2-3").unwrap(), "1,3");
+
+        assert_eq!(parse_to_fold::<T>("1-2 ! 2-3").unwrap(), "1");
+        assert_eq!(parse_to_fold::<T>("[1-2] ! [2-3]").unwrap(), "1");
+        assert_eq!(parse_to_fold::<T>("1-2 ! 2-3").unwrap(), "1");
+        assert_eq!(parse_to_fold::<T>("[1-2] ! [2-3]").unwrap(), "1");
+        assert_eq!(parse_to_fold::<T>("1-2!2-3").unwrap(), "1");
+        assert_eq!(parse_to_fold::<T>("[1-2]![2-3]").unwrap(), "1");
+
+        assert_eq!(parse_to_fold::<T>("1-2 - 2-3").unwrap(), "1");
+        assert_eq!(parse_to_fold::<T>("[1-2] - [2-3]").unwrap(), "1");
+        assert_eq!(
+            parse_to_vec::<T>("[1-2]-[2-3]").unwrap(),
             vec!["1-2", "1-3", "2-2", "2-3"]
         );
     }
 
-    #[test]
-    fn test_nodeset_late_fold() {
-        let id1: NodeSet<IdRangeList> = "a[1-2]b[1-2]".parse().unwrap();
-        let id2: NodeSet<IdRangeList> = "a[1-2]b[1-4]".parse().unwrap();
-        let id3: NodeSet<IdRangeList> = "a1b1".parse().unwrap();
+    fn test_nodeset_late_fold<T: IdRange>() {
+        let id1: NodeSet<T> = "a[1-2]b[1-2]".parse().unwrap();
+        let id2: NodeSet<T> = "a[1-2]b[1-4]".parse().unwrap();
+        let id3: NodeSet<T> = "a1b1".parse().unwrap();
         let mut union = UnionBuilder::from(id1);
         union.extend(&id2);
 
@@ -961,32 +1046,32 @@ mod tests {
         assert_eq!(id4.to_string(), "a[1-2]b[1-4]",);
     }
 
-    #[test]
-    fn test_nodeset_multiple_bases() {
+    fn test_nodeset_multiple_bases<T: IdRange>() {
         assert_eq!(
-            parse_to_vec("a1,n[40-41],y[100-101],[2-3]y").unwrap(),
+            parse_to_vec::<T>("a1,n[40-41],y[100-101],[2-3]y").unwrap(),
             vec!["2y", "3y", "a1", "n40", "n41", "y100", "y101",]
         );
-        assert_eq!(parse_to_vec("a1,a, 1a").unwrap(), vec!["1a", "a", "a1"]);
-        assert_eq!(parse_to_vec("a1a,a1a1").unwrap(), vec!["a1a", "a1a1"]);
+        assert_eq!(
+            parse_to_vec::<T>("a1,a, 1a").unwrap(),
+            vec!["1a", "a", "a1"]
+        );
+        assert_eq!(parse_to_vec::<T>("a1a,a1a1").unwrap(), vec!["a1a", "a1a1"]);
     }
 
-    #[test]
-    fn test_nodeset_unsorted() {
-        let ns: NodeSet = "a3,a1,a3,a2".parse().unwrap();
+    fn test_nodeset_unsorted<T: IdRange>() {
+        let ns: NodeSet<T> = "a3,a1,a3,a2".parse().unwrap();
         assert_eq!(ns.to_string(), "a[1-3]");
         assert_eq!(ns.len(), 3);
 
-        assert_eq!(parse_to_fold("a3,a1 - a2").unwrap(), "a[1,3]");
-        assert_eq!(parse_to_fold("(a3,a1) ^ (a2 a1)").unwrap(), "a[2-3]");
-        assert_eq!(parse_to_fold("a5,a1,a9 & a[1-5]").unwrap(), "a[1,5]");
+        assert_eq!(parse_to_fold::<T>("a3,a1 - a2").unwrap(), "a[1,3]");
+        assert_eq!(parse_to_fold::<T>("(a3,a1) ^ (a2 a1)").unwrap(), "a[2-3]");
+        assert_eq!(parse_to_fold::<T>("a5,a1,a9 & a[1-5]").unwrap(), "a[1,5]");
     }
 
-    #[test]
-    fn test_nodeset_sorted() {
+    fn test_nodeset_sorted<T: IdRange>() {
         assert_eq!(
             "h1,z,a2,a0a,a1a1"
-                .parse::<NodeSet>()
+                .parse::<NodeSet<T>>()
                 .unwrap()
                 .iter()
                 .collect::<Vec<_>>(),
