@@ -723,6 +723,16 @@ mod tests {
     }
 
     #[test]
+    fn test_nodeset_zero_step() {
+        for ns in ["a[1-5/0]", "[1-5/0]"] {
+            assert!(matches!(
+                parse_to_fold(ns),
+                Err(NodeSetParseError::RangeError(RangeStepError::ZeroStep))
+            ));
+        }
+    }
+
+    #[test]
     fn test_nodeset_symmetric_diff() {
         let id1: NodeSet<IdRangeList> = "x[1-10/2,5]y[1-7]z3,x[1-10/2,5]y[1-7]z2".parse().unwrap();
         let id2: NodeSet<IdRangeList> = "x[2-5]y7z[2,3]".parse().unwrap();

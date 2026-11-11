@@ -102,6 +102,8 @@ pub enum RangeStepError {
     Reverse,
     /// An id has a rank that is larger than what can be represented by a u32
     Overflow,
+    /// A range has a step of zero (ie `[2-9/0]`)
+    ZeroStep,
 }
 
 impl Error for RangeStepError {}
@@ -111,6 +113,7 @@ impl fmt::Display for RangeStepError {
         match self {
             RangeStepError::Reverse => write!(f, "start id is greater than end id"),
             RangeStepError::Overflow => write!(f, "id is too large"),
+            RangeStepError::ZeroStep => write!(f, "step is zero"),
         }
     }
 }
@@ -170,9 +173,15 @@ impl IdRangeStep {
     /// Create a new IdRangeStep
     ///
     /// The pad must be at least equal to the number of digits in the start id
+    ///
+    /// Fails if the range is inverted, if its step is zero or if one of its
+    /// ids is too large to have a rank.
     pub(crate) fn new(start: u32, end: u32, step: u32, pad: u32) -> Result<Self, RangeStepError> {
         if start > end {
             return Err(RangeStepError::Reverse);
+        }
+        if step == 0 {
+            return Err(RangeStepError::ZeroStep);
         }
         if pad > MAX_U32_PAD || start > MAX_U32_ID || end > MAX_U32_ID {
             return Err(RangeStepError::Overflow);
@@ -516,6 +525,7 @@ mod tests {
         assert!(IdRangeStep::new(0, 4000000000, 1, 0).is_err());
         assert!(IdRangeStep::new(0, 20, 4000000000, 1).is_ok());
         assert!(IdRangeStep::new(0, 20, 1, 11).is_err());
+        assert_eq!(IdRangeStep::new(0, 20, 0, 1), Err(RangeStepError::ZeroStep));
     }
     // Displays a rank as a zero-padded string
     fn rank_to_string(rank: u32) -> String {
