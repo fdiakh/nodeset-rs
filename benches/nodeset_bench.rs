@@ -49,6 +49,31 @@ fn name_lists() -> Vec<(&'static str, String)> {
     ]
 }
 
+/// Unions of products which overlap along with their names
+fn overlapping_products() -> Vec<(&'static str, String)> {
+    let mut state = 0x9E3779B97F4A7C15u64;
+    let mut random = |bound: u64| {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        state % bound
+    };
+
+    let boxes: Vec<String> = (0..300)
+        .map(|_| {
+            ["r", "c", "n"]
+                .iter()
+                .map(|axis| {
+                    let start = random(300);
+                    format!("{axis}[{start}-{}]", start + 1 + random(40))
+                })
+                .collect()
+        })
+        .collect();
+
+    vec![("overlapping_products (3d - 300)", boxes.join(","))]
+}
+
 /// Pairs of nodeset expressions used as operands of set operations along with
 /// their names
 fn operands() -> [(&'static str, &'static str, &'static str); 4] {
@@ -104,7 +129,11 @@ macro_rules! range_benches {
                 let mut group = c.benchmark_group("parse");
                 set_group_parameters(&mut group);
 
-                for (name, input) in expressions().into_iter().chain(name_lists()) {
+                let inputs = expressions()
+                    .into_iter()
+                    .chain(name_lists())
+                    .chain(overlapping_products());
+                for (name, input) in inputs {
                     group.bench_with_input(
                         BenchmarkId::new(IMPLEMENTATION, name),
                         &input,

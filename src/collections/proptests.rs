@@ -3,7 +3,7 @@
 use crate::idrange::IdRange;
 use crate::{IdRangeIntervals, IdRangeList, IdRangeTree, NodeSet, NodeSetBuilder};
 use proptest::prelude::*;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Set operations along with their operator in nodeset expressions
 const OPERATIONS: [(&str, Operation); 4] = [
@@ -189,6 +189,168 @@ where
     Ok(())
 }
 
+/// Names of the axes of generated boxes
+const AXES: [&str; 4] = ["x", "y", "z", "w"];
+
+/// A box of nodes given by the first and last ids of its range on each axis
+type NodeBox = Vec<(u32, u32)>;
+
+/// A product of sets of ids, one per axis
+type Product = Vec<BTreeSet<u32>>;
+
+/// Generates boxes with the same number of axes which often overlap
+fn boxes() -> impl Strategy<Value = Vec<NodeBox>> {
+    (2usize..=4).prop_flat_map(|axes| {
+        // Boxes with more axes are smaller to bound their number of nodes
+        let space = [20u32, 12, 6][axes - 2];
+        let range = (0..=space, 0..=space / 2).prop_map(|(start, len)| (start, start + len));
+        prop::collection::vec(prop::collection::vec(range, axes), 1..7)
+    })
+}
+
+/// Returns the ids on each axis of the nodes of boxes
+fn nodes_of(boxes: &[NodeBox]) -> BTreeSet<Vec<u32>> {
+    let mut nodes = BTreeSet::new();
+    for ranges in boxes {
+        let mut ids = vec![vec![]];
+        for &(start, end) in ranges {
+            ids = ids
+                .iter()
+                .flat_map(|node| (start..=end).map(move |id| [&node[..], &[id]].concat()))
+                .collect();
+        }
+        nodes.extend(ids);
+    }
+    nodes
+}
+
+/// Folds nodes one by one: nodes are grouped by their id on the first axis,
+/// what follows each of these ids is folded, and each distinct result is
+/// given the set of first ids it follows
+fn fold_nodes(nodes: &BTreeSet<Vec<u32>>) -> BTreeSet<Product> {
+    if nodes.iter().all(|node| node.len() == 1) {
+        return BTreeSet::from([vec![nodes.iter().map(|node| node[0]).collect()]]);
+    }
+
+    let mut following: BTreeMap<u32, BTreeSet<Vec<u32>>> = BTreeMap::new();
+    for node in nodes {
+        following
+            .entry(node[0])
+            .or_default()
+            .insert(node[1..].to_vec());
+    }
+
+    let mut first_ids: BTreeMap<Product, BTreeSet<u32>> = BTreeMap::new();
+    for (first, nodes) in &following {
+        for product in fold_nodes(nodes) {
+            first_ids.entry(product).or_default().insert(*first);
+        }
+    }
+
+    first_ids
+        .into_iter()
+        .map(|(product, ids)| [vec![ids], product].concat())
+        .collect()
+}
+
+/// Displays products of ids without padding the way node sets are folded
+fn display_products(products: &BTreeSet<Product>) -> String {
+    let display_ids = |ids: &BTreeSet<u32>| {
+        let mut ranges: Vec<(u32, u32)> = Vec::new();
+        for &id in ids {
+            match ranges.last_mut() {
+                Some((_, last)) if *last + 1 == id => *last = id,
+                _ => ranges.push((id, id)),
+            }
+        }
+        let folded = ranges
+            .iter()
+            .map(|&(first, last)| {
+                if first == last {
+                    first.to_string()
+                } else {
+                    format!("{first}-{last}")
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(",");
+        if ids.len() > 1 {
+            format!("[{folded}]")
+        } else {
+            folded
+        }
+    };
+
+    // Products are ordered by their first id on each axis
+    let mut products: Vec<&Product> = products.iter().collect();
+    products.sort_by_key(|product| {
+        product
+            .iter()
+            .map(|ids| ids.first().copied())
+            .collect::<Vec<_>>()
+    });
+
+    products
+        .iter()
+        .map(|product| {
+            product
+                .iter()
+                .zip(AXES)
+                .map(|(ids, axis)| format!("{axis}{}", display_ids(ids)))
+                .collect::<String>()
+        })
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
+/// Checks that boxes are folded as their nodes folded one by one, whether
+/// they are given as boxes or as names of nodes in a random order
+fn check_fold<T>(boxes: &[NodeBox], seed: u64) -> Result<(), TestCaseError>
+where
+    T: IdRange,
+{
+    let nodes = nodes_of(boxes);
+    let expected = display_products(&fold_nodes(&nodes));
+
+    let expression = boxes
+        .iter()
+        .map(|ranges| {
+            ranges
+                .iter()
+                .zip(AXES)
+                .map(|(&(start, end), axis)| format!("{axis}[{start}-{end}]"))
+                .collect::<String>()
+        })
+        .collect::<Vec<_>>()
+        .join(",");
+    let from_boxes = expression.parse::<NodeSet<T>>();
+    prop_assert!(from_boxes.is_ok(), "cannot parse {}", expression);
+    let from_boxes = from_boxes.expect("result should have been checked");
+    prop_assert_eq!(&from_boxes.to_string(), &expected);
+
+    let mut names: Vec<String> = nodes
+        .iter()
+        .map(|node| {
+            node.iter()
+                .zip(AXES)
+                .map(|(id, axis)| format!("{axis}{id}"))
+                .collect()
+        })
+        .collect();
+    let mut state = seed | 1;
+    for i in (1..names.len()).rev() {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        names.swap(i, (state % (i as u64 + 1)) as usize);
+    }
+    let from_names = parse::<T>(&names);
+    prop_assert_eq!(&from_names.to_string(), &expected);
+    prop_assert_eq!(&from_names, &from_boxes);
+
+    Ok(())
+}
+
 /// Returns the folded string and the list of nodes of a set of names
 fn describe<T>(names: &[String]) -> (String, Vec<String>)
 where
@@ -219,6 +381,13 @@ proptest! {
         check_batches::<IdRangeList>(&names, batch_size)?;
         check_batches::<IdRangeTree>(&names, batch_size)?;
         check_batches::<IdRangeIntervals>(&names, batch_size)?;
+    }
+
+    #[test]
+    fn boxes_fold_as_their_nodes(boxes in boxes(), seed in any::<u64>()) {
+        check_fold::<IdRangeList>(&boxes, seed)?;
+        check_fold::<IdRangeTree>(&boxes, seed)?;
+        check_fold::<IdRangeIntervals>(&boxes, seed)?;
     }
 
     #[test]
