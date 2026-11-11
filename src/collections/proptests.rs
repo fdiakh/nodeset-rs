@@ -151,12 +151,13 @@ where
 }
 
 /// Checks that adding names in batches, to a builder or to a set, gives the
-/// set of all the names
+/// same set as parsing them all at once
 fn check_batches<T>(names: &[String], batch_size: usize) -> Result<(), TestCaseError>
 where
     T: IdRange,
 {
     let model: BTreeSet<String> = names.iter().cloned().collect();
+    let expected = parse::<T>(names);
 
     let mut builder = NodeSetBuilder::<T>::default();
     let mut inserted = NodeSet::<T>::default();
@@ -175,13 +176,15 @@ where
         }
     }
 
-    // Multi-dimensional sets may be folded differently depending on the order
-    // in which nodes are added
     let built = builder.into_nodeset();
     check_same_names(&built, &model)?;
+    prop_assert_eq!(built.to_string(), expected.to_string());
+    prop_assert_eq!(&built, &expected);
     prop_assert_eq!(&built.clone().into_builder().into_nodeset(), &built);
 
     check_same_names(&inserted, &model)?;
+    prop_assert_eq!(inserted.to_string(), expected.to_string());
+    prop_assert_eq!(&inserted, &expected);
 
     Ok(())
 }
