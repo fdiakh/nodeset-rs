@@ -60,6 +60,25 @@ pub trait IdRange: Clone + Ord + fmt::Debug + fmt::Display + From<Vec<u32>> + Fr
     /// Returns the highest id of the range
     fn last(&self) -> Option<u32>;
 
+    /// Calls `visit` with the first and last ids of each interval of
+    /// contiguous ids of the range, in increasing order
+    fn for_each_interval(&self, mut visit: impl FnMut(u32, u32)) {
+        let mut ids = self.iter();
+        let Some(first) = ids.next() else {
+            return;
+        };
+
+        let (mut start, mut last) = (first, first);
+        for id in ids {
+            if id - last > 1 {
+                visit(start, last);
+                start = id;
+            }
+            last = id;
+        }
+        visit(start, last);
+    }
+
     /// Returns whether the range is empty
     fn is_empty(&self) -> bool;
 

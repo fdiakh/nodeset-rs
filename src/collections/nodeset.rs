@@ -1012,6 +1012,18 @@ mod tests {
             parse_to_fold::<T>("x[0-10]y[0-10],x[8-18]y[8-18],x[11-18]y[0-7]").unwrap(),
             "x[0-7]y[0-10],x[8-18]y[0-18]"
         );
+        assert_eq!(
+            parse_to_fold::<T>("x[10-11]y[0,2]z1,x10y1z1").unwrap(),
+            "x10y[0-2]z1,x11y[0,2]z1"
+        );
+        assert_eq!(
+            parse_to_fold::<T>(
+                "x4y[5-9],x[6-10]y[3-5],x[4-8]y[7-11],x[6-10]y[0-3],x[3-6]y[6-7],x[5-9]y5,\
+                 x[7-11]y[1-2]"
+            )
+            .unwrap(),
+            "x3y[6-7],x[4-5]y[5-11],x6y[0-11],x[7-8]y[0-5,7-11],x[9-10]y[0-5],x11y[1-2]"
+        );
     }
 
     fn test_nodeset_iter<T: IdRange>() {

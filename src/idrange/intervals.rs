@@ -135,6 +135,12 @@ impl IdRange for IdRangeIntervals {
         self.bounds.last().map(|end| end - 1)
     }
 
+    fn for_each_interval(&self, mut visit: impl FnMut(u32, u32)) {
+        for interval in self.intervals() {
+            visit(interval[0], interval[1] - 1);
+        }
+    }
+
     fn is_empty(&self) -> bool {
         self.bounds.is_empty()
     }
