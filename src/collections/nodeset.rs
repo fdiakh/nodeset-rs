@@ -860,6 +860,13 @@ mod tests {
             "n[0000000000-0000000001]"
         );
 
+        assert_eq!(parse_to_fold("a9,a010").unwrap(), "a[9,010]");
+        assert_eq!(parse_to_fold("a99,a0100").unwrap(), "a[99,0100]");
+        assert_eq!(
+            parse_to_fold("a[8-9],a[010-011]").unwrap(),
+            "a[8-9,010-011]"
+        );
+
         assert_eq!(parse_to_fold("a0500000000").unwrap(), "a0500000000");
         assert_eq!(parse_to_vec("a0500000000").unwrap(), vec!["a0500000000"]);
 

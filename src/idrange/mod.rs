@@ -371,12 +371,6 @@ impl CachedTranslation {
         }
     }
 
-    /// Returns whether the zero-padded id starts with a zero followed by
-    /// other digits
-    fn has_leading_zero(&self) -> bool {
-        self.pad > 1 && self.id < pow10(self.pad - 1)
-    }
-
     pub fn padding(&self) -> u32 {
         self.pad
     }
@@ -421,8 +415,18 @@ impl CachedTranslation {
 
     /// Returns whether the given rank can be merged with this one while meeting
     /// the max_pad constraint
+    ///
+    /// An id with more digits can only be merged if it has no leading zero.
     fn is_mergeable(&self, other: &Self, max_pad: u32) -> bool {
-        other.id == self.id + 1 && other.pad <= max_pad
+        other.id == self.id + 1
+            && other.pad <= max_pad
+            && (other.pad == self.pad || !other.has_leading_zero())
+    }
+
+    /// Returns whether the zero-padded id starts with a zero followed by
+    /// other digits
+    fn has_leading_zero(&self) -> bool {
+        self.pad > 1 && self.id < pow10(self.pad - 1)
     }
 }
 
