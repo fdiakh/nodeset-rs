@@ -2,7 +2,7 @@ use criterion::{
     criterion_group, criterion_main, measurement::Measurement, BenchmarkGroup, BenchmarkId,
     Criterion,
 };
-use nodeset::{IdRangeList, IdRangeTree, NodeSet};
+use nodeset::{IdRangeIntervals, IdRangeList, IdRangeTree, NodeSet};
 use std::hint::black_box;
 use std::time::Duration;
 
@@ -203,6 +203,12 @@ macro_rules! range_benches {
 
 range_benches!(list, IdRangeList);
 range_benches!(tree, IdRangeTree);
+range_benches!(intervals, IdRangeIntervals);
 
-criterion_group!(benches, list::bench_all, tree::bench_all);
+criterion_group!(
+    benches,
+    list::bench_all,
+    tree::bench_all,
+    intervals::bench_all
+);
 criterion_main!(benches);
