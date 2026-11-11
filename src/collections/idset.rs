@@ -327,11 +327,10 @@ where
                 let mut split = false;
 
                 trace!("Checking if we can split p1: {p1} and p2: {p2} to create a common range",);
-                let num_axis = p1.num_axis();
                 for (axis, (r1, r2)) in p1.iter().zip(p2.iter()).enumerate() {
                     intersect = !r2.is_disjoint(r1);
-                    if !intersect && (axis < num_axis - 1 || !split) {
-                        trace!("Dimension {axis} does not intersect and we have not split yet or are finished");
+                    if !intersect && !split {
+                        trace!("Dimension {axis} does not intersect and we have not split yet");
                         keep = true;
                         if p1.ranges[0].last() < p2.ranges[0].first() {
                             trace!("Further products cannot intersect with p1");
@@ -361,6 +360,7 @@ where
                             new_products[new_products.len() - 2],
                             new_products[new_products.len() - 1]
                         );
+                        break;
                     } else if r1 == r2 {
                         trace!("Dimension {axis} is common");
                         inter_p.ranges.push(r1.clone());
