@@ -329,7 +329,7 @@ impl MainGroupConfig {
                 .map(|c| env_with_context_no_errors(&c, context).to_string());
         }
 
-        for (_, group) in self.sources.iter_mut() {
+        for group in self.sources.values_mut() {
             group.set_cfgdir(cfgdir)?;
         }
 
