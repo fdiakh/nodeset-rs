@@ -1,6 +1,7 @@
 use super::idset::IdRangeProduct;
 use super::parsers::CustomError;
 use super::parsers::Parser;
+use super::parsers::MAX_NESTING;
 use crate::idrange::CachedTranslation;
 use crate::idrange::IdRange;
 use crate::idrange::IdRangeBuilder;
@@ -954,6 +955,11 @@ pub enum NodeSetParseError {
     /// A reference was made to a group source that does not exist.
     #[error("Unknown group source: '{0}'")]
     Source(String),
+
+    /// Parentheses and groups defined from other groups are nested too
+    /// deeply, which is the case of a group defined from itself.
+    #[error("more than {MAX_NESTING} levels of nested parentheses or groups")]
+    Nesting,
 }
 
 #[cfg(test)]

@@ -140,9 +140,22 @@ impl Resolver {
         source: Option<&str>,
         group: &str,
     ) -> Result<NodeSet<T>, NodeSetParseError> {
+        self.resolve_from(Parser::with_resolver(self, None), source, group)
+    }
+
+    /// Resolve a group name which an expression parsed by `parser` refers to
+    ///
+    /// If `source` is None, the default group source of the resolver is used.
+    /// `parser` must have been created with this resolver.
+    pub(crate) fn resolve_from<T: IdRange>(
+        &self,
+        parser: Parser<'_>,
+        source: Option<&str>,
+        group: &str,
+    ) -> Result<NodeSet<T>, NodeSetParseError> {
         let source = source.unwrap_or(self.default_source.as_str());
 
-        Parser::with_resolver(self, Some(source)).parse(
+        parser.for_group(source)?.parse(
             &self
                 .sources
                 .get(source)
