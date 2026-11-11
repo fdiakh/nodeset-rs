@@ -97,6 +97,13 @@ where
 {
     let listed: Vec<String> = ns.iter().collect();
 
+    let mut nodes = ns.iter();
+    let mut names = Vec::new();
+    while let Some(name) = nodes.next_bytes() {
+        names.push(String::from_utf8_lossy(name).into_owned());
+    }
+    prop_assert_eq!(&names, &listed);
+
     prop_assert_eq!(ns.len(), model.len());
     prop_assert_eq!(listed.len(), model.len());
     prop_assert_eq!(&listed.into_iter().collect::<BTreeSet<_>>(), model);

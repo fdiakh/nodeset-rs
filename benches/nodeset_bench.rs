@@ -200,6 +200,20 @@ macro_rules! range_benches {
                             b.iter(|| black_box(ns.iter().map(|node| node.len()).sum::<usize>()))
                         },
                     );
+                    group.bench_with_input(
+                        BenchmarkId::new(format!("{IMPLEMENTATION}/bytes"), name),
+                        &ns,
+                        |b, ns| {
+                            b.iter(|| {
+                                let mut nodes = ns.iter();
+                                let mut len = 0;
+                                while let Some(node) = nodes.next_bytes() {
+                                    len += node.len();
+                                }
+                                black_box(len)
+                            })
+                        },
+                    );
                 }
 
                 group.finish();
