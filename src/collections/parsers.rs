@@ -32,11 +32,20 @@ fn is_source_char(c: char) -> bool {
     char::is_alphabetic(c) || ['-', '_', '.', '/', '+'].contains(&c)
 }
 
+/// Maximum number of parentheses and group definitions an expression may be
+/// nested in
+pub(crate) const MAX_NESTING: usize = 32;
+
 /// Parse strings into nodesets
 #[derive(Debug, Copy, Clone, Default)]
 pub struct Parser<'a> {
+    /// Resolver of the groups of expressions
     resolver: Option<&'a Resolver>,
+    /// Source of the groups which are given without a source
     default_source: Option<&'a str>,
+    /// Number of parentheses and group definitions parsed expressions are
+    /// nested in
+    depth: usize,
 }
 
 impl<'a> Parser<'a> {
@@ -45,7 +54,33 @@ impl<'a> Parser<'a> {
         Self {
             resolver: Some(resolver),
             default_source,
+            depth: 0,
         }
+    }
+
+    /// Returns a parser of the definition of a group of `source` which an
+    /// expression parsed by this parser refers to
+    ///
+    /// Fails if there are too many levels of nesting.
+    pub(crate) fn for_group(self, source: &'a str) -> Result<Self, NodeSetParseError> {
+        Ok(Self {
+            default_source: Some(source),
+            ..self.nested()?
+        })
+    }
+
+    /// Returns a parser of expressions nested in the ones this parser is for
+    ///
+    /// Fails if there are too many levels of nesting.
+    fn nested(self) -> Result<Self, NodeSetParseError> {
+        if self.depth >= MAX_NESTING {
+            return Err(NodeSetParseError::Nesting);
+        }
+
+        Ok(Self {
+            depth: self.depth + 1,
+            ..self
+        })
     }
 
     /// Parse a string into a nodeset
@@ -130,6 +165,17 @@ impl<'a> Parser<'a> {
         ))
     }
 
+    /// Parses an expression which is between parentheses
+    fn nested_expr<T>(self, i: &str) -> IResult<&str, NodeSet<T>, CustomError<&str>>
+    where
+        T: IdRange,
+    {
+        match self.nested() {
+            Ok(parser) => parser.expr(i),
+            Err(e) => Err(nom::Err::Failure(CustomError::NodeSetError(e))),
+        }
+    }
+
     fn term<'i, T>(self, i: &'i str) -> IResult<&'i str, Term<'i, T>, CustomError<&'i str>>
     where
         T: IdRange,
@@ -139,7 +185,10 @@ impl<'a> Parser<'a> {
             map(Self::rangeset, Term::Names),
             map(Self::nodeset, Term::Names),
             map(|i| self.group(i), Term::Set),
-            map(delimited(char('('), |i| self.expr(i), char(')')), Term::Set),
+            map(
+                delimited(char('('), |i| self.nested_expr(i), char(')')),
+                Term::Set,
+            ),
         ))
         .parse(i)
     }
@@ -320,7 +369,8 @@ impl<'a> Parser<'a> {
                             };
 
                             for group in groups.iter() {
-                                let nodeset = resolver.resolve(source.as_deref(), &group)?;
+                                let nodeset =
+                                    resolver.resolve_from(self, source.as_deref(), &group)?;
                                 union.extend(&nodeset);
                             }
                         }
@@ -917,6 +967,56 @@ mod tests {
         assert!(parser(" abcdefg").is_err());
         assert_eq!(parser("a_b-c.d+j/2efg").unwrap(), ("2efg", "a_b-c.d+j/"));
         assert!(parser("0ef").is_err());
+    }
+
+    #[test]
+    fn test_nested_parentheses() {
+        let nested = |depth: usize| format!("{}a1{}", "(".repeat(depth), ")".repeat(depth));
+        let parser = Parser::default();
+
+        assert_eq!(
+            parser
+                .parse::<crate::IdRangeList>(&nested(MAX_NESTING))
+                .unwrap()
+                .to_string(),
+            "a1"
+        );
+        for depth in [MAX_NESTING + 1, 10_000] {
+            assert!(matches!(
+                parser.parse::<crate::IdRangeList>(&nested(depth)),
+                Err(NodeSetParseError::Nesting)
+            ));
+        }
+    }
+
+    #[test]
+    fn test_nested_groups() {
+        let mut resolver = Resolver::default();
+        let mut source = DummySource::new();
+        source.add("rack1", "a1, a2");
+        source.add("rack2", "a3, a4");
+        source.add("racks", "@rack1,@rack2");
+        source.add("all", "(@racks),b1");
+        source.add("loop", "@loop");
+        source.add("ping", "@pong");
+        source.add("pong", "a1,@ping");
+        resolver.add_sources(vec![("source".to_string(), source)]);
+
+        let parser = Parser::with_resolver(&resolver, Some("source"));
+
+        assert_eq!(
+            parser
+                .parse::<crate::IdRangeList>("@all")
+                .unwrap()
+                .to_string(),
+            "a[1-4],b1"
+        );
+        for expression in ["@loop", "@ping", "a1,(@pong)"] {
+            assert!(matches!(
+                parser.parse::<crate::IdRangeList>(expression),
+                Err(NodeSetParseError::Nesting)
+            ));
+        }
     }
 
     #[test]
