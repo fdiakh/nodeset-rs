@@ -364,11 +364,17 @@ impl CachedTranslation {
     /// Returns the maximum padded length of ids that can be merged with this one
     /// in a contiguous range
     fn max_pad(&self) -> u32 {
-        if self.rank != 0 && self.id < self.jump_pad / 10 {
+        if self.has_leading_zero() {
             self.pad
         } else {
             u32::MAX
         }
+    }
+
+    /// Returns whether the zero-padded id starts with a zero followed by
+    /// other digits
+    fn has_leading_zero(&self) -> bool {
+        self.pad > 1 && self.id < pow10(self.pad - 1)
     }
 
     pub fn padding(&self) -> u32 {
@@ -426,11 +432,7 @@ impl fmt::Display for CachedTranslation {
         let pad = self.pad as usize;
         let id = self.id;
 
-        if id >= self.jump_pad / 10 {
-            write!(f, "{id}")
-        } else {
-            write!(f, "{id:0>pad$}")
-        }
+        write!(f, "{id:0>pad$}")
     }
 }
 
@@ -670,6 +672,10 @@ mod tests {
         assert_eq!(rank_of_string("001").unwrap(), 111);
         assert_eq!(rank_of_string("010").unwrap(), 120);
         assert_eq!(rank_of_string("999").unwrap(), 1109);
+        assert_eq!(rank_of_string("0000000001").unwrap(), 1111111111);
+        assert_eq!(rank_of_string("0429496728").unwrap(), 1540607838);
+        assert_eq!(rank_of_string("0429496729").unwrap(), 1540607839);
+        assert_eq!(rank_of_string("0999999999").unwrap(), 2111111109);
         assert_eq!(
             rank_of_string(&format!("{MAX_U32_ID}")).unwrap(),
             u32::MAX - 1
@@ -689,6 +695,10 @@ mod tests {
         assert_eq!("001", rank_to_string(111));
         assert_eq!("010", rank_to_string(120));
         assert_eq!("999", rank_to_string(1109));
+        assert_eq!("0000000001", rank_to_string(1111111111));
+        assert_eq!("0429496728", rank_to_string(1540607838));
+        assert_eq!("0429496729", rank_to_string(1540607839));
+        assert_eq!("0999999999", rank_to_string(2111111109));
         assert_eq!(format!("{MAX_U32_ID}"), rank_to_string(u32::MAX - 1));
     }
 
