@@ -2,6 +2,7 @@ use super::config::Resolver;
 use super::nodeset::NodeSetDimensions;
 use crate::collections::idset::IdRangeProduct;
 use crate::collections::nodeset::IdSetKind;
+use crate::collections::nodeset::UnionBuilder;
 use crate::idrange::{AffixIdRangeStep, IdRange, IdRangeOffset, IdRangeStep, SingleId};
 use crate::{IdSet, NodeSet, NodeSetParseError};
 use auto_enums::auto_enum;
@@ -78,14 +79,14 @@ impl<'a> Parser<'a> {
                     (|i| self.term(i), opt(Self::op)),
                     || (None, None, false),
                     |acc, t| {
-                        let (ns, op, err) = acc;
+                        let (union, op, err) = acc;
 
                         if err {
                             return (None, None, true);
                         }
 
-                        let Some(mut ns) = ns else {
-                            return (Some(t.0), t.1, false);
+                        let Some(mut union) = union else {
+                            return (Some(UnionBuilder::from(t.0)), t.1, false);
                         };
 
                         let Some(op) = op else {
@@ -94,27 +95,27 @@ impl<'a> Parser<'a> {
 
                         match op {
                             ',' | ' ' => {
-                                ns.extend_from_nodeset(&t.0);
+                                union.extend(&t.0);
                             }
                             '!' | '-' => {
-                                ns = ns.difference(&t.0);
+                                union = union.into_nodeset().difference(&t.0).into();
                             }
                             '^' => {
-                                ns = ns.symmetric_difference(&t.0);
+                                union = union.into_nodeset().symmetric_difference(&t.0).into();
                             }
                             '&' => {
-                                ns = ns.intersection(&t.0);
+                                union = union.into_nodeset().intersection(&t.0).into();
                             }
                             _ => unreachable!(),
                         }
-                        (Some(ns), t.1, false)
+                        (Some(union), t.1, false)
                     },
                 ),
-                |(ns, _, err)| {
+                |(union, _, err)| {
                     if err {
                         Err(NodeSetParseError::Generic(i.to_string()))
                     } else {
-                        Ok(ns.unwrap_or_default())
+                        Ok(union.map(UnionBuilder::into_nodeset).unwrap_or_default())
                     }
                 },
             ),
@@ -296,11 +297,11 @@ impl<'a> Parser<'a> {
                         map(Self::nodeset_or_rangeset, |s: NodeSet<T>| (None, Some(s))),
                     )),
                     |(sources, groups)| -> Result<NodeSet<T>, NodeSetParseError> {
-                        let mut ns = NodeSet::lazy();
-
                         let Some(resolver) = self.resolver else {
-                            return Ok(ns);
+                            return Ok(NodeSet::lazy());
                         };
+
+                        let mut union = UnionBuilder::from(NodeSet::lazy());
 
                         #[auto_enum(Iterator)]
                         let sources = match &sources {
@@ -322,11 +323,11 @@ impl<'a> Parser<'a> {
 
                             for group in groups.iter() {
                                 let nodeset = resolver.resolve(source.as_deref(), &group)?;
-                                ns.extend_from_nodeset(&nodeset);
+                                union.extend(&nodeset);
                             }
                         }
 
-                        Ok(ns)
+                        Ok(union.into_nodeset())
                     },
                 )),
             ),
