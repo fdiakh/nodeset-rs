@@ -7,6 +7,8 @@ use crate::idrange::IdRangeBuilder;
 use crate::idrange::RangeStepError;
 use crate::IdSet;
 use crate::Resolver;
+use std::borrow::Borrow;
+use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 use std::fmt;
@@ -591,6 +593,50 @@ where
         Ok(())
     }
 
+    /// Returns the builder of the ids of the nodes which have the given base
+    /// name
+    ///
+    /// The base name must have exactly one dimension.
+    pub(crate) fn range_builder(&mut self, base: &dyn Dimensions) -> &mut T::Builder {
+        if !self.ranges.contains_key(base) {
+            self.ranges.insert(base.into(), T::Builder::default());
+        }
+
+        self.ranges
+            .get_mut(base)
+            .expect("builder of the range should have been inserted")
+    }
+
+    /// Adds a node whose name has no id
+    pub(crate) fn push_name(&mut self, base: &dyn Dimensions) {
+        if !self.set.bases.contains_key(base) {
+            self.set.bases.insert(base.into(), IdSetKind::None);
+        }
+    }
+
+    /// Adds the nodes whose ids are in a product of ranges, one per
+    /// dimension of the given base name
+    pub(crate) fn push_product(&mut self, base: &dyn Dimensions, ranges: Vec<T>) {
+        let product = IdRangeProduct { ranges };
+
+        match self.set.bases.get_mut(base) {
+            None => {
+                let mut set = IdSet::new();
+                set.products.push(product);
+                self.set.bases.insert(base.into(), IdSetKind::Multiple(set));
+            }
+            Some(IdSetKind::Multiple(set)) => {
+                set.products.push(product);
+                if !self.set.lazy && !self.unfolded.contains(base) {
+                    self.unfolded.insert(base.into());
+                }
+            }
+            Some(_) => {
+                panic!("Mismatched set kinds");
+            }
+        }
+    }
+
     /// Adds the nodes of `other`
     pub fn extend(&mut self, other: &NodeSet<T>) {
         for (dimname, oset) in other.bases.iter() {
@@ -634,7 +680,12 @@ where
         for (dimname, builder) in self.ranges {
             match self.set.bases.get_mut(&dimname) {
                 Some(IdSetKind::Single(range)) => range.union_with(&builder.build()),
-                _ => {
+                None => {
+                    self.set
+                        .bases
+                        .insert(dimname, IdSetKind::Single(builder.build()));
+                }
+                Some(_) => {
                     panic!("Mismatched set kinds");
                 }
             }
@@ -685,24 +736,81 @@ pub(crate) struct NodeSetDimensions {
     has_suffix: bool,
 }
 
+/// Names of the dimensions of nodes along with an optional suffix
+///
+/// It is implemented by names borrowed from an expression so that they can
+/// be looked up among `NodeSetDimensions` without being copied.
+pub(crate) trait Dimensions {
+    /// Returns the name of the dimension at the given position, or the suffix
+    /// at the position which follows the last dimension
+    fn name(&self, index: usize) -> Option<&str>;
+
+    /// Returns whether there is a suffix
+    fn has_suffix(&self) -> bool;
+}
+
+impl Dimensions for NodeSetDimensions {
+    fn name(&self, index: usize) -> Option<&str> {
+        self.dimnames.get(index).map(String::as_str)
+    }
+
+    fn has_suffix(&self) -> bool {
+        self.has_suffix
+    }
+}
+
+impl<'a> Borrow<dyn Dimensions + 'a> for NodeSetDimensions {
+    fn borrow(&self) -> &(dyn Dimensions + 'a) {
+        self
+    }
+}
+
+impl From<&dyn Dimensions> for NodeSetDimensions {
+    fn from(dimensions: &dyn Dimensions) -> Self {
+        Self {
+            dimnames: (0..)
+                .map_while(|index| dimensions.name(index))
+                .map(String::from)
+                .collect(),
+            has_suffix: dimensions.has_suffix(),
+        }
+    }
+}
+
+// Same order as `NodeSetDimensions` which it is looked up among
+impl Ord for dyn Dimensions + '_ {
+    fn cmp(&self, other: &Self) -> Ordering {
+        for index in 0.. {
+            match (self.name(index), other.name(index)) {
+                (Some(name), Some(other_name)) => match name.cmp(other_name) {
+                    Ordering::Equal => continue,
+                    ordering => return ordering,
+                },
+                (None, None) => break,
+                (None, Some(_)) => return Ordering::Less,
+                (Some(_), None) => return Ordering::Greater,
+            }
+        }
+
+        self.has_suffix().cmp(&other.has_suffix())
+    }
+}
+
+impl PartialOrd for dyn Dimensions + '_ {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl PartialEq for dyn Dimensions + '_ {
+    fn eq(&self, other: &Self) -> bool {
+        self.cmp(other).is_eq()
+    }
+}
+
+impl Eq for dyn Dimensions + '_ {}
+
 impl NodeSetDimensions {
-    pub(crate) fn new() -> NodeSetDimensions {
-        Default::default()
-    }
-
-    pub(crate) fn push(&mut self, d: &str) {
-        assert!(
-            !self.has_suffix,
-            "Cannot add a dimension name after a suffix has been added"
-        );
-        self.dimnames.push(d.into());
-    }
-
-    pub(crate) fn push_suffix(&mut self, d: &str) {
-        self.has_suffix = true;
-        self.dimnames.push(d.into());
-    }
-
     pub(crate) fn fmt_ranges<T>(
         &self,
         f: &mut dyn fmt::Write,

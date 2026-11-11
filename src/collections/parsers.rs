@@ -1,12 +1,10 @@
 use super::config::Resolver;
-use super::nodeset::NodeSetDimensions;
-use crate::collections::idset::IdRangeProduct;
-use crate::collections::nodeset::IdSetKind;
+use crate::collections::nodeset::Dimensions;
 use crate::collections::nodeset::NodeSetBuilder;
 use crate::idrange::{
     AffixIdRangeStep, IdRange, IdRangeBuilder, IdRangeOffset, IdRangeStep, SingleId,
 };
-use crate::{IdSet, NodeSet, NodeSetParseError};
+use crate::{NodeSet, NodeSetParseError};
 use auto_enums::auto_enum;
 use nom::bytes::complete::is_a;
 use nom::combinator::{cut, eof, peek};
@@ -78,7 +76,7 @@ impl<'a> Parser<'a> {
                 fold_many0(
                     (|i| self.term(i), opt(Self::op)),
                     || (None, None, false),
-                    |acc, t| {
+                    |acc, (term, next_op)| {
                         let (union, op, err) = acc;
 
                         if err {
@@ -86,7 +84,7 @@ impl<'a> Parser<'a> {
                         }
 
                         let Some(mut union) = union else {
-                            return (Some(NodeSetBuilder::from(t.0)), t.1, false);
+                            return (Some(term.into_builder()), next_op, false);
                         };
 
                         let Some(op) = op else {
@@ -95,20 +93,27 @@ impl<'a> Parser<'a> {
 
                         match op {
                             ',' | ' ' => {
-                                union.extend(&t.0);
+                                term.add_to(&mut union);
                             }
                             '!' | '-' => {
-                                union = union.into_nodeset().difference(&t.0).into();
+                                union =
+                                    union.into_nodeset().difference(&term.into_nodeset()).into();
                             }
                             '^' => {
-                                union = union.into_nodeset().symmetric_difference(&t.0).into();
+                                union = union
+                                    .into_nodeset()
+                                    .symmetric_difference(&term.into_nodeset())
+                                    .into();
                             }
                             '&' => {
-                                union = union.into_nodeset().intersection(&t.0).into();
+                                union = union
+                                    .into_nodeset()
+                                    .intersection(&term.into_nodeset())
+                                    .into();
                             }
                             _ => unreachable!(),
                         }
-                        (Some(union), t.1, false)
+                        (Some(union), next_op, false)
                     },
                 ),
                 |(union, _, err)| {
@@ -124,13 +129,15 @@ impl<'a> Parser<'a> {
         .parse(i)
     }
 
-    fn term<T>(self, i: &str) -> IResult<&str, NodeSet<T>, CustomError<&str>>
+    fn term<'i, T>(self, i: &'i str) -> IResult<&'i str, Term<'i, T>, CustomError<&'i str>>
     where
         T: IdRange,
     {
         alt((
-            |i| self.group_or_nodeset(i),
-            delimited(char('('), |i| self.expr(i), char(')')),
+            map(Self::rangeset, Term::Names),
+            map(Self::nodeset, Term::Names),
+            map(|i| self.group(i), Term::Set),
+            map(delimited(char('('), |i| self.expr(i), char(')')), Term::Set),
         ))
         .parse(i)
     }
@@ -144,57 +151,30 @@ impl<'a> Parser<'a> {
         .parse(i)
     }
 
-    fn group_or_nodeset<T>(self, i: &str) -> IResult<&str, NodeSet<T>, CustomError<&str>>
-    where
-        T: IdRange,
-    {
-        alt((Self::rangeset, Self::nodeset, |i| self.group(i))).parse(i)
-    }
-
     fn nodeset_or_rangeset<T>(i: &str) -> IResult<&str, NodeSet<T>, CustomError<&str>>
     where
         T: IdRange,
     {
-        alt((Self::nodeset, Self::rangeset)).parse(i)
+        map(alt((Self::nodeset, Self::rangeset)), Names::into_nodeset).parse(i)
     }
 
-    fn rangeset<T>(i: &str) -> IResult<&str, NodeSet<T>, CustomError<&str>>
-    where
-        T: IdRange,
-    {
+    fn rangeset(i: &str) -> IResult<&str, Names<'_>, CustomError<&str>> {
         map_res(
             pair(
                 alt((Self::id_range_bracketed_affix, Self::id_range_step_rangeset)),
                 peek(alt((is_a(",&!^()"), multispace1, eof))),
             ),
-            |(idrs, _)| {
-                let mut ns = NodeSet::lazy();
-                let mut dims = NodeSetDimensions::new();
-                dims.push("");
-                let mut range = T::Builder::default();
-
-                match idrs {
-                    IdRangeComponent::Single(id) => range.push_idrs(id),
-                    IdRangeComponent::IdRange((high, rng, low)) => {
-                        for r in rng {
-                            range.push_idrs(AffixIdRangeStep::new(r, low, high)?)
-                        }
-                    }
-                }
-
-                ns.bases
-                    .entry(dims)
-                    .or_insert(IdSetKind::Single(range.build()));
-                Ok(ns)
+            |(ids, _)| -> Result<Names, NodeSetParseError> {
+                Ok(Names {
+                    components: vec![("", ids.try_into()?)],
+                    suffix: None,
+                })
             },
         )
         .parse(i)
     }
 
-    fn nodeset<T>(i: &str) -> IResult<&str, NodeSet<T>, CustomError<&str>>
-    where
-        T: IdRange,
-    {
+    fn nodeset(i: &str) -> IResult<&str, Names<'_>, CustomError<&str>> {
         Self::set(i, false)
     }
 
@@ -202,13 +182,10 @@ impl<'a> Parser<'a> {
     where
         T: IdRange,
     {
-        Self::set(i, true)
+        map(|i| Self::set(i, true), Names::into_nodeset).parse(i)
     }
 
-    fn set<T>(i: &str, source: bool) -> IResult<&str, NodeSet<T>, CustomError<&str>>
-    where
-        T: IdRange,
-    {
+    fn set(i: &str, source: bool) -> IResult<&str, Names<'_>, CustomError<&str>> {
         let parser = if source {
             Self::source_component
         } else {
@@ -234,47 +211,15 @@ impl<'a> Parser<'a> {
                     true
                 },
             ),
-            |(prefix, components, suffix)| {
-                let mut dims = NodeSetDimensions::new();
-                let mut ranges = vec![];
-
-                let it = prefix
+            |(prefix, components, suffix)| -> Result<Names, NodeSetParseError> {
+                let components = prefix
                     .into_iter()
                     .map(|prefix| ("", prefix))
-                    .chain(components);
+                    .chain(components)
+                    .map(|(name, ids)| Ok((name, ids.try_into()?)))
+                    .collect::<Result<_, NodeSetParseError>>()?;
 
-                for (dim, rng) in it {
-                    let mut range = T::Builder::default();
-
-                    match rng {
-                        IdRangeComponent::Single(id) => range.push_idrs(id),
-                        IdRangeComponent::IdRange((high, rng, low)) => {
-                            for r in rng {
-                                range.push_idrs(AffixIdRangeStep::new(r, low, high)?)
-                            }
-                        }
-                    }
-                    ranges.push(range.build());
-                    dims.push(dim);
-                }
-                if let Some(dim) = suffix {
-                    dims.push_suffix(dim);
-                }
-
-                let mut ns = NodeSet::lazy();
-                if ranges.is_empty() {
-                    ns.bases.entry(dims).or_insert_with(|| IdSetKind::None);
-                } else if ranges.len() == 1 {
-                    ns.bases
-                        .entry(dims)
-                        .or_insert(IdSetKind::Single(ranges.pop().unwrap()));
-                } else {
-                    let mut ids = IdSet::new();
-                    ids.products.push(IdRangeProduct { ranges });
-                    ns.bases.entry(dims).or_insert(IdSetKind::Multiple(ids));
-                }
-
-                Ok(ns)
+                Ok(Names { components, suffix })
             },
         )
         .parse(i)
@@ -460,6 +405,144 @@ impl<'a> Parser<'a> {
 
     fn is_padded(s: &str) -> bool {
         s.starts_with('0') && s != "0"
+    }
+}
+
+/// What a term of an expression designates
+enum Term<'a, T> {
+    /// Nodes which share a base name
+    Names(Names<'a>),
+    /// The nodes of a group or of an expression between parentheses
+    Set(NodeSet<T>),
+}
+
+impl<T> Term<'_, T>
+where
+    T: IdRange,
+{
+    /// Adds the nodes of the term to a builder
+    fn add_to(self, builder: &mut NodeSetBuilder<T>) {
+        match self {
+            Term::Names(names) => names.add_to(builder),
+            Term::Set(set) => builder.extend(&set),
+        }
+    }
+
+    /// Returns a builder which holds the nodes of the term
+    fn into_builder(self) -> NodeSetBuilder<T> {
+        match self {
+            Term::Names(names) => {
+                let mut builder = NodeSetBuilder::from(NodeSet::lazy());
+                names.add_to(&mut builder);
+                builder
+            }
+            Term::Set(set) => set.into(),
+        }
+    }
+
+    /// Returns the nodes of the term as a lazy set
+    fn into_nodeset(self) -> NodeSet<T> {
+        match self {
+            Term::Names(names) => names.into_nodeset(),
+            Term::Set(set) => set,
+        }
+    }
+}
+
+/// Nodes which share a base name, as written in an expression: `node[1-5]-ib`
+#[derive(Debug)]
+struct Names<'a> {
+    /// Name and ids of each dimension. The name of the first dimension is
+    /// empty when the nodes start with an id.
+    components: Vec<(&'a str, Ids)>,
+    /// Name which follows the ids of the last dimension
+    suffix: Option<&'a str>,
+}
+
+impl Names<'_> {
+    /// Adds the nodes to a builder
+    fn add_to<T>(self, builder: &mut NodeSetBuilder<T>)
+    where
+        T: IdRange,
+    {
+        match &self.components[..] {
+            [] => builder.push_name(&self),
+            [(_, ids)] => ids.add_to(builder.range_builder(&self)),
+            components => {
+                let ranges = components
+                    .iter()
+                    .map(|(_, ids)| {
+                        let mut range = T::Builder::default();
+                        ids.add_to(&mut range);
+                        range.build()
+                    })
+                    .collect();
+                builder.push_product(&self, ranges);
+            }
+        }
+    }
+
+    /// Returns the nodes as a lazy set
+    fn into_nodeset<T>(self) -> NodeSet<T>
+    where
+        T: IdRange,
+    {
+        let mut builder = NodeSetBuilder::from(NodeSet::lazy());
+        self.add_to(&mut builder);
+        builder.into_nodeset()
+    }
+}
+
+impl Dimensions for Names<'_> {
+    fn name(&self, index: usize) -> Option<&str> {
+        match self.components.get(index) {
+            Some((name, _)) => Some(name),
+            None if index == self.components.len() => self.suffix,
+            None => None,
+        }
+    }
+
+    fn has_suffix(&self) -> bool {
+        self.suffix.is_some()
+    }
+}
+
+/// The ids of a dimension of some nodes
+#[derive(Debug)]
+enum Ids {
+    /// A single id
+    Single(SingleId),
+    /// Ranges of ids
+    Ranges(Vec<AffixIdRangeStep>),
+}
+
+impl Ids {
+    /// Adds the ids to the builder of a range
+    fn add_to(&self, range: &mut impl IdRangeBuilder) {
+        match self {
+            Ids::Single(id) => range.push_idrs(id.clone()),
+            Ids::Ranges(ranges) => {
+                for ids in ranges {
+                    range.push_idrs(ids.clone());
+                }
+            }
+        }
+    }
+}
+
+impl TryFrom<IdRangeComponent> for Ids {
+    type Error = NodeSetParseError;
+
+    fn try_from(component: IdRangeComponent) -> Result<Self, Self::Error> {
+        Ok(match component {
+            IdRangeComponent::Single(id) => Ids::Single(id),
+            IdRangeComponent::IdRange((high, ranges, low)) => Ids::Ranges(
+                ranges
+                    .into_iter()
+                    .map(|ids| AffixIdRangeStep::new(ids, low, high))
+                    .collect::<Result<_, _>>()?,
+            ),
+        })
     }
 }
 
