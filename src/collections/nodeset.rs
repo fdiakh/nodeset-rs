@@ -533,8 +533,13 @@ where
 {
     /// The nodes added so far, except for the ids held in `ranges`
     set: NodeSet<T>,
-    /// Ids to add to one-dimensional ranges of `set`
-    ranges: BTreeMap<NodeSetDimensions, T::Builder>,
+    /// Builders of the ids to add to one-dimensional ranges of `set`, along
+    /// with their base name
+    ranges: Vec<(NodeSetDimensions, T::Builder)>,
+    /// Position in `ranges` of the builder of each base name
+    positions: BTreeMap<NodeSetDimensions, usize>,
+    /// Position in `ranges` of the builder which was used last
+    last: usize,
     /// Dimensions of the multi-dimensional ranges of `set` which have to be
     /// folded
     unfolded: BTreeSet<NodeSetDimensions>,
@@ -563,7 +568,9 @@ where
     fn from(set: NodeSet<T>) -> Self {
         Self {
             set,
-            ranges: BTreeMap::new(),
+            ranges: Vec::new(),
+            positions: BTreeMap::new(),
+            last: 0,
             unfolded: BTreeSet::new(),
         }
     }
@@ -597,14 +604,29 @@ where
     /// name
     ///
     /// The base name must have exactly one dimension.
-    pub(crate) fn range_builder(&mut self, base: &dyn Dimensions) -> &mut T::Builder {
-        if !self.ranges.contains_key(base) {
-            self.ranges.insert(base.into(), T::Builder::default());
+    pub(crate) fn range_builder<D>(&mut self, base: &D) -> &mut T::Builder
+    where
+        D: Dimensions,
+    {
+        let same_as_last = self
+            .ranges
+            .get(self.last)
+            .is_some_and(|(last, _)| last.is_same(base));
+
+        if !same_as_last {
+            let base: &dyn Dimensions = base;
+            self.last = match self.positions.get(base) {
+                Some(&position) => position,
+                None => {
+                    let dimensions = NodeSetDimensions::from(base);
+                    self.positions.insert(dimensions.clone(), self.ranges.len());
+                    self.ranges.push((dimensions, T::Builder::default()));
+                    self.ranges.len() - 1
+                }
+            };
         }
 
-        self.ranges
-            .get_mut(base)
-            .expect("builder of the range should have been inserted")
+        &mut self.ranges[self.last].1
     }
 
     /// Adds a node whose name has no id
@@ -647,12 +669,9 @@ where
                     }
                 }
                 IdSetKind::Single(range) => {
-                    if let Some(builder) = self.ranges.get_mut(dimname) {
-                        builder.extend(range);
-                    } else if self.set.bases.contains_key(dimname) {
-                        let mut builder = T::Builder::default();
-                        builder.extend(range);
-                        self.ranges.insert(dimname.clone(), builder);
+                    if self.positions.contains_key(dimname) || self.set.bases.contains_key(dimname)
+                    {
+                        self.range_builder(dimname).extend(range);
                     } else {
                         self.set.bases.insert(dimname.clone(), oset.clone());
                     }
@@ -811,6 +830,17 @@ impl PartialEq for dyn Dimensions + '_ {
 impl Eq for dyn Dimensions + '_ {}
 
 impl NodeSetDimensions {
+    /// Returns whether these are the same names and suffix as `other`
+    fn is_same(&self, other: &impl Dimensions) -> bool {
+        self.has_suffix == other.has_suffix()
+            && other.name(self.dimnames.len()).is_none()
+            && self
+                .dimnames
+                .iter()
+                .enumerate()
+                .all(|(index, name)| other.name(index) == Some(name))
+    }
+
     pub(crate) fn fmt_ranges<T>(
         &self,
         f: &mut dyn fmt::Write,

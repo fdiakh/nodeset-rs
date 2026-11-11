@@ -16,9 +16,9 @@ use nom::Parser as NomParser;
 use nom::{
     branch::alt,
     bytes::complete::{tag, take_while1},
-    character::complete::{char, digit1, multispace0, multispace1, one_of},
-    combinator::{all_consuming, map, map_res, opt, value, verify},
-    multi::{fold_many0, many0, separated_list1},
+    character::complete::{char, digit1, multispace0, multispace1},
+    combinator::{all_consuming, map, map_res, opt, verify},
+    multi::{many0, separated_list1},
     sequence::{delimited, pair, separated_pair},
     IResult,
 };
@@ -70,63 +70,64 @@ impl<'a> Parser<'a> {
     where
         T: IdRange,
     {
-        delimited(
-            multispace0,
-            map_res(
-                fold_many0(
-                    (|i| self.term(i), opt(Self::op)),
-                    || (None, None, false),
-                    |acc, (term, next_op)| {
-                        let (union, op, err) = acc;
+        let (mut rest, _) = multispace0(i)?;
+        let mut union: Option<NodeSetBuilder<T>> = None;
+        let mut op = None;
+        let mut missing_op = false;
 
-                        if err {
-                            return (None, None, true);
-                        }
+        loop {
+            let (after_term, term) = match self.term(rest) {
+                Ok(parsed) => parsed,
+                Err(nom::Err::Error(_)) => break,
+                Err(e) => return Err(e),
+            };
+            let (after_op, next_op) = opt(Self::op).parse(after_term)?;
+            rest = after_op;
 
-                        let Some(mut union) = union else {
-                            return (Some(term.into_builder()), next_op, false);
-                        };
-
-                        let Some(op) = op else {
-                            return (None, None, true);
-                        };
-
-                        match op {
-                            ',' | ' ' => {
-                                term.add_to(&mut union);
-                            }
-                            '!' | '-' => {
-                                union =
-                                    union.into_nodeset().difference(&term.into_nodeset()).into();
-                            }
-                            '^' => {
-                                union = union
-                                    .into_nodeset()
-                                    .symmetric_difference(&term.into_nodeset())
-                                    .into();
-                            }
-                            '&' => {
-                                union = union
-                                    .into_nodeset()
-                                    .intersection(&term.into_nodeset())
-                                    .into();
-                            }
-                            _ => unreachable!(),
-                        }
-                        (Some(union), next_op, false)
-                    },
+            if missing_op {
+                continue;
+            }
+            union = match (union, op) {
+                (None, _) => Some(term.into_builder()),
+                (Some(_), None) => {
+                    missing_op = true;
+                    None
+                }
+                (Some(mut union), Some(',' | ' ')) => {
+                    term.add_to(&mut union);
+                    Some(union)
+                }
+                (Some(union), Some('!' | '-')) => {
+                    Some(union.into_nodeset().difference(&term.into_nodeset()).into())
+                }
+                (Some(union), Some('^')) => Some(
+                    union
+                        .into_nodeset()
+                        .symmetric_difference(&term.into_nodeset())
+                        .into(),
                 ),
-                |(union, _, err)| {
-                    if err {
-                        Err(NodeSetParseError::Generic(i.to_string()))
-                    } else {
-                        Ok(union.map(NodeSetBuilder::into_nodeset).unwrap_or_default())
-                    }
-                },
-            ),
-            multispace0,
-        )
-        .parse(i)
+                (Some(union), Some('&')) => Some(
+                    union
+                        .into_nodeset()
+                        .intersection(&term.into_nodeset())
+                        .into(),
+                ),
+                (Some(_), Some(_)) => unreachable!(),
+            };
+            op = next_op;
+        }
+
+        if missing_op {
+            return Err(nom::Err::Error(CustomError::NodeSetError(
+                NodeSetParseError::Generic(i.to_string()),
+            )));
+        }
+
+        let (rest, _) = multispace0(rest)?;
+        Ok((
+            rest,
+            union.map(NodeSetBuilder::into_nodeset).unwrap_or_default(),
+        ))
     }
 
     fn term<'i, T>(self, i: &'i str) -> IResult<&'i str, Term<'i, T>, CustomError<&'i str>>
@@ -134,6 +135,7 @@ impl<'a> Parser<'a> {
         T: IdRange,
     {
         alt((
+            map(Self::plain_name, Term::Names),
             map(Self::rangeset, Term::Names),
             map(Self::nodeset, Term::Names),
             map(|i| self.group(i), Term::Set),
@@ -143,12 +145,63 @@ impl<'a> Parser<'a> {
     }
 
     fn op(i: &str) -> IResult<&str, char, CustomError<&str>> {
-        alt((
-            delimited(multispace0, one_of(",&!^"), multispace0),
-            delimited(multispace1, one_of("-"), multispace1),
-            value(' ', multispace1),
-        ))
-        .parse(i)
+        const SPACES: &[u8] = b" \t\r\n";
+
+        // A single separator followed by a term is the most common case
+        match i.as_bytes() {
+            [b',', next, ..] if !SPACES.contains(next) => return Ok((&i[1..], ',')),
+            [space, next, ..]
+                if SPACES.contains(space) && !SPACES.contains(next) && !b",&!^-".contains(next) =>
+            {
+                return Ok((&i[1..], ' '))
+            }
+            _ => {}
+        }
+
+        let (rest, spaces) = multispace0(i)?;
+        let mut chars = rest.chars();
+
+        match chars.next() {
+            Some(op @ (',' | '&' | '!' | '^')) => {
+                let (rest, _) = multispace0(chars.as_str())?;
+                Ok((rest, op))
+            }
+            // A dash is only an operator between spaces
+            Some('-') if !spaces.is_empty() => {
+                match multispace1::<_, CustomError<&str>>(chars.as_str()) {
+                    Ok((rest, _)) => Ok((rest, '-')),
+                    Err(_) => Ok((rest, ' ')),
+                }
+            }
+            _ if !spaces.is_empty() => Ok((rest, ' ')),
+            _ => Err(nom::Err::Error(CustomError::from_error_kind(
+                i,
+                ErrorKind::OneOf,
+            ))),
+        }
+    }
+
+    /// Parses a name which has a single id and no bracket such as `node12`
+    /// or `node12-ib`
+    fn plain_name(i: &str) -> IResult<&str, Names<'_>, CustomError<&str>> {
+        let (rest, (prefix, digits, suffix)) =
+            (Self::node_component, digit1, opt(Self::node_component)).parse(i)?;
+
+        // What follows would make it another kind of name
+        if rest.starts_with(|c: char| c == '[' || c.is_ascii_digit()) {
+            return Err(nom::Err::Error(CustomError::from_error_kind(
+                i,
+                ErrorKind::Not,
+            )));
+        }
+
+        let id = digits
+            .parse::<u32>()
+            .map_err(NodeSetParseError::from)
+            .and_then(|id| Ok(SingleId::new(id, digits.len() as u32)?))
+            .map_err(|e| nom::Err::Error(CustomError::NodeSetError(e)))?;
+
+        Ok((rest, Names::Plain { prefix, id, suffix }))
     }
 
     fn nodeset_or_rangeset<T>(i: &str) -> IResult<&str, NodeSet<T>, CustomError<&str>>
@@ -165,7 +218,7 @@ impl<'a> Parser<'a> {
                 peek(alt((is_a(",&!^()"), multispace1, eof))),
             ),
             |(ids, _)| -> Result<Names, NodeSetParseError> {
-                Ok(Names {
+                Ok(Names::Pattern {
                     components: vec![("", ids.try_into()?)],
                     suffix: None,
                 })
@@ -219,7 +272,7 @@ impl<'a> Parser<'a> {
                     .map(|(name, ids)| Ok((name, ids.try_into()?)))
                     .collect::<Result<_, NodeSetParseError>>()?;
 
-                Ok(Names { components, suffix })
+                Ok(Names::Pattern { components, suffix })
             },
         )
         .parse(i)
@@ -449,14 +502,26 @@ where
     }
 }
 
-/// Nodes which share a base name, as written in an expression: `node[1-5]-ib`
+/// Nodes which share a base name, as written in an expression
 #[derive(Debug)]
-struct Names<'a> {
-    /// Name and ids of each dimension. The name of the first dimension is
-    /// empty when the nodes start with an id.
-    components: Vec<(&'a str, Ids)>,
-    /// Name which follows the ids of the last dimension
-    suffix: Option<&'a str>,
+enum Names<'a> {
+    /// A name with a single id: `node12-ib`
+    Plain {
+        /// Name which comes before the id
+        prefix: &'a str,
+        /// Id of the node
+        id: SingleId,
+        /// Name which follows the id
+        suffix: Option<&'a str>,
+    },
+    /// Names with any number of dimensions: `node[1-5]-ib`
+    Pattern {
+        /// Name and ids of each dimension. The name of the first dimension
+        /// is empty when the nodes start with an id.
+        components: Vec<(&'a str, Ids)>,
+        /// Name which follows the ids of the last dimension
+        suffix: Option<&'a str>,
+    },
 }
 
 impl Names<'_> {
@@ -465,20 +530,23 @@ impl Names<'_> {
     where
         T: IdRange,
     {
-        match &self.components[..] {
-            [] => builder.push_name(&self),
-            [(_, ids)] => ids.add_to(builder.range_builder(&self)),
-            components => {
-                let ranges = components
-                    .iter()
-                    .map(|(_, ids)| {
-                        let mut range = T::Builder::default();
-                        ids.add_to(&mut range);
-                        range.build()
-                    })
-                    .collect();
-                builder.push_product(&self, ranges);
-            }
+        match &self {
+            Names::Plain { id, .. } => builder.range_builder(&self).push(id.rank),
+            Names::Pattern { components, .. } => match &components[..] {
+                [] => builder.push_name(&self),
+                [(_, ids)] => ids.add_to(builder.range_builder(&self)),
+                components => {
+                    let ranges = components
+                        .iter()
+                        .map(|(_, ids)| {
+                            let mut range = T::Builder::default();
+                            ids.add_to(&mut range);
+                            range.build()
+                        })
+                        .collect();
+                    builder.push_product(&self, ranges);
+                }
+            },
         }
     }
 
@@ -495,15 +563,24 @@ impl Names<'_> {
 
 impl Dimensions for Names<'_> {
     fn name(&self, index: usize) -> Option<&str> {
-        match self.components.get(index) {
-            Some((name, _)) => Some(name),
-            None if index == self.components.len() => self.suffix,
-            None => None,
+        match self {
+            Names::Plain { prefix, suffix, .. } => match index {
+                0 => Some(prefix),
+                1 => *suffix,
+                _ => None,
+            },
+            Names::Pattern { components, suffix } => match components.get(index) {
+                Some((name, _)) => Some(name),
+                None if index == components.len() => *suffix,
+                None => None,
+            },
         }
     }
 
     fn has_suffix(&self) -> bool {
-        self.suffix.is_some()
+        match self {
+            Names::Plain { suffix, .. } | Names::Pattern { suffix, .. } => suffix.is_some(),
+        }
     }
 }
 
@@ -520,7 +597,7 @@ impl Ids {
     /// Adds the ids to the builder of a range
     fn add_to(&self, range: &mut impl IdRangeBuilder) {
         match self {
-            Ids::Single(id) => range.push_idrs(id.clone()),
+            Ids::Single(id) => range.push(id.rank),
             Ids::Ranges(ranges) => {
                 for ids in ranges {
                     range.push_idrs(ids.clone());

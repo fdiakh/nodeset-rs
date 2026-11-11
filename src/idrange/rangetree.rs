@@ -93,6 +93,10 @@ impl IdRange for IdRangeTree {
 impl IdRangeBuilder for IdRangeTreeBuilder {
     type Range = IdRangeTree;
 
+    fn push(&mut self, id: u32) {
+        self.indexes.push(id);
+    }
+
     fn push_idrs(&mut self, ranges: impl RankRanges) {
         for (start, end, step) in ranges.rank_ranges() {
             self.indexes.extend((start..=end).step_by(step as usize));
