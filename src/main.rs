@@ -4,7 +4,12 @@ use eyre::{Context, Result};
 use itertools::Itertools;
 use nodeset::{IdRangeList, NodeSet, Resolver};
 use std::io;
+use std::io::BufWriter;
 use std::io::Read;
+
+/// Size in bytes of the buffer through which lists of nodes are written to
+/// standard output
+const LIST_BUFFER_SIZE: usize = 64 * 1024;
 
 #[derive(Parser)]
 #[command(about = "Operations on set of nodes")]
@@ -65,17 +70,17 @@ fn main() -> Result<()> {
             let nodeset = nodeset_argument(nodeset)?;
             let mut it = nodeset.iter();
 
-            let mut lock = io::stdout().lock();
+            let mut out = BufWriter::with_capacity(LIST_BUFFER_SIZE, io::stdout().lock());
 
             if let Some(first) = it.next() {
-                lock.write_all(first.as_bytes())?;
+                out.write_all(first.as_bytes())?;
             }
             for node in it {
-                lock.write_all(separator.as_bytes())?;
-                lock.write_all(node.as_bytes())?;
+                out.write_all(separator.as_bytes())?;
+                out.write_all(node.as_bytes())?;
             }
-
-            println!();
+            out.write_all(b"\n")?;
+            out.flush()?;
         }
         Commands::Count { nodeset } => {
             let nodeset = nodeset_argument(nodeset)?;
