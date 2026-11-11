@@ -101,6 +101,17 @@ fn check_operations<T: IdRange>(a: &[Ranks], b: &[Ranks]) -> Result<(), TestCase
         &range_a.union(&range_b),
         &model_a.union(&model_b).copied().collect(),
     )?;
+    let mut extended = range_a.clone();
+    extended.union_with(&range_b);
+    prop_assert_eq!(&extended, &range_a.union(&range_b));
+    for ranks in b {
+        let mut extended = range_a.clone();
+        extended.union_with(&build::<T>(std::slice::from_ref(ranks)));
+        prop_assert_eq!(
+            &extended,
+            &range_a.union(&build::<T>(std::slice::from_ref(ranks)))
+        );
+    }
     check_same_ranks(
         &range_a.intersection(&range_b),
         &model_a.intersection(&model_b).copied().collect(),

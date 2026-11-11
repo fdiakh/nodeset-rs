@@ -190,12 +190,64 @@ macro_rules! range_benches {
                 group.finish();
             }
 
+            /// Nodes are added in random order to a set which is folded each
+            /// time a batch of them has been added
+            fn bench_arrivals(c: &mut Criterion) {
+                let mut group = c.benchmark_group("arrivals");
+                set_group_parameters(&mut group);
+
+                let names = shuffled((0..5000).map(|i| format!("node{i}")).collect());
+                let name = "5K nodes, 50 folds";
+
+                group.bench_function(
+                    BenchmarkId::new(format!("{IMPLEMENTATION}/insert"), name),
+                    |b| {
+                        b.iter(|| {
+                            let mut done = Set::default();
+                            let mut folded = 0;
+                            for batch in names.chunks(100) {
+                                for node in batch {
+                                    done.insert(node)
+                                        .expect("benchmark inputs should be valid nodesets");
+                                }
+                                folded += done.to_string().len();
+                            }
+                            black_box(folded)
+                        })
+                    },
+                );
+
+                group.bench_function(
+                    BenchmarkId::new(format!("{IMPLEMENTATION}/builder"), name),
+                    |b| {
+                        b.iter(|| {
+                            let mut done = Set::default();
+                            let mut folded = 0;
+                            for batch in names.chunks(100) {
+                                let mut builder = done.into_builder();
+                                for node in batch {
+                                    builder
+                                        .push(node)
+                                        .expect("benchmark inputs should be valid nodesets");
+                                }
+                                done = builder.into_nodeset();
+                                folded += done.to_string().len();
+                            }
+                            black_box(folded)
+                        })
+                    },
+                );
+
+                group.finish();
+            }
+
             pub fn bench_all(c: &mut Criterion) {
                 bench_parse(c);
                 bench_display(c);
                 bench_operations(c);
                 bench_iter(c);
                 bench_count(c);
+                bench_arrivals(c);
             }
         }
     };

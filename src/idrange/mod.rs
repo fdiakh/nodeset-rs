@@ -30,6 +30,11 @@ pub trait IdRange:
     /// Returns the ids which are in either range
     fn union(&self, other: &Self) -> Self;
 
+    /// Adds the ids of `other` to this range
+    fn union_with(&mut self, other: &Self) {
+        *self = self.union(other);
+    }
+
     /// Returns the ids which are in both ranges
     fn intersection(&self, other: &Self) -> Self;
 

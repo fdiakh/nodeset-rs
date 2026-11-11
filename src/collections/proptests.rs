@@ -1,7 +1,7 @@
 //! Property tests comparing node sets with a model made of a set of names
 
 use crate::idrange::IdRange;
-use crate::{IdRangeIntervals, IdRangeList, IdRangeTree, NodeSet};
+use crate::{IdRangeIntervals, IdRangeList, IdRangeTree, NodeSet, NodeSetBuilder};
 use proptest::prelude::*;
 use std::collections::BTreeSet;
 
@@ -150,6 +150,42 @@ where
     Ok(())
 }
 
+/// Checks that adding names in batches, to a builder or to a set, gives the
+/// set of all the names
+fn check_batches<T>(names: &[String], batch_size: usize) -> Result<(), TestCaseError>
+where
+    T: IdRange,
+{
+    let model: BTreeSet<String> = names.iter().cloned().collect();
+
+    let mut builder = NodeSetBuilder::<T>::default();
+    let mut inserted = NodeSet::<T>::default();
+    for (i, batch) in names.chunks(batch_size).enumerate() {
+        if i % 2 == 0 {
+            prop_assert!(builder.push(&batch.join(",")).is_ok());
+        } else {
+            builder.extend(&parse::<T>(batch));
+        }
+        if i % 3 == 2 {
+            builder = builder.into_nodeset().into_builder();
+        }
+
+        for name in batch {
+            prop_assert!(inserted.insert(name).is_ok());
+        }
+    }
+
+    // Multi-dimensional sets may be folded differently depending on the order
+    // in which nodes are added
+    let built = builder.into_nodeset();
+    check_same_names(&built, &model)?;
+    prop_assert_eq!(&built.clone().into_builder().into_nodeset(), &built);
+
+    check_same_names(&inserted, &model)?;
+
+    Ok(())
+}
+
 /// Returns the folded string and the list of nodes of a set of names
 fn describe<T>(names: &[String]) -> (String, Vec<String>)
 where
@@ -173,6 +209,13 @@ proptest! {
         check_operations::<IdRangeList>(&a, &b)?;
         check_operations::<IdRangeTree>(&a, &b)?;
         check_operations::<IdRangeIntervals>(&a, &b)?;
+    }
+
+    #[test]
+    fn batches_match_model(names in names(), batch_size in 1usize..8) {
+        check_batches::<IdRangeList>(&names, batch_size)?;
+        check_batches::<IdRangeTree>(&names, batch_size)?;
+        check_batches::<IdRangeIntervals>(&names, batch_size)?;
     }
 
     #[test]

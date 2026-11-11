@@ -5,6 +5,7 @@ mod idrange;
 pub(crate) use collections::IdSet;
 pub(crate) use collections::IdSetIter;
 pub use collections::NodeSet;
+pub use collections::NodeSetBuilder;
 pub use collections::NodeSetIter;
 pub use collections::NodeSetParseError;
 pub use collections::Parser;

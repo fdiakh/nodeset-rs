@@ -31,6 +31,10 @@ impl IdRange for IdRangeTree {
         }
     }
 
+    fn union_with(&mut self, other: &Self) {
+        self.indexes.extend(&other.indexes);
+    }
+
     fn intersection(&self, other: &Self) -> Self {
         IdRangeTree {
             indexes: self.indexes.intersection(&other.indexes).copied().collect(),
