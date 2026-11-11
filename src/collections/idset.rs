@@ -11,96 +11,6 @@ pub struct IdRangeProduct<T> {
     pub(crate) ranges: Vec<T>,
 }
 
-#[derive(Debug, Clone)]
-struct IdRangeProductIter<'a, T>
-where
-    T: IdRange,
-{
-    ranges: &'a Vec<T>,
-    coords: Vec<u32>,
-    iters: Vec<std::iter::Peekable<T::Iter<'a>>>,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) enum ProductCoords {
-    Pair([u32; 2]),
-    Triple([u32; 3]),
-    Dynamic(Vec<u32>),
-}
-
-impl ProductCoords {
-    pub(crate) fn iter(&self) -> ProductCoordsIter<'_> {
-        ProductCoordsIter {
-            coords: self,
-            idx: 0,
-        }
-    }
-}
-
-#[derive(Debug, PartialEq)]
-pub(crate) struct ProductCoordsIter<'a> {
-    coords: &'a ProductCoords,
-    idx: usize,
-}
-
-impl Iterator for ProductCoordsIter<'_> {
-    type Item = u32;
-
-    fn next(&mut self) -> Option<Self::Item> {
-        let idx = self.idx;
-        self.idx += 1;
-        match self.coords {
-            ProductCoords::Pair(ref c) => c.get(idx).copied(),
-            ProductCoords::Triple(ref c) => c.get(idx).copied(),
-            ProductCoords::Dynamic(ref c) => c.get(idx).copied(),
-        }
-    }
-}
-
-impl<'a, T> Iterator for IdRangeProductIter<'a, T>
-where
-    T: IdRange,
-{
-    type Item = ProductCoords;
-
-    fn next(&mut self) -> Option<Self::Item> {
-        let coords = &mut self.coords;
-        let mut refill = false;
-
-        if let Some(coord) = self.iters.last_mut()?.next() {
-            coords[self.ranges.len() - 1] = coord;
-        } else {
-            *self.iters.last_mut().unwrap() = self.ranges.last()?.iter().peekable();
-            coords[self.ranges.len() - 1] = self.iters.last_mut()?.next().unwrap();
-            refill = true;
-        }
-
-        for i in (0..self.ranges.len() - 1).rev() {
-            if refill {
-                self.iters[i].next();
-            }
-
-            if let Some(&coord) = self.iters[i].peek() {
-                coords[i] = coord;
-                refill = false
-            } else {
-                self.iters[i] = self.ranges[i].iter().peekable();
-                coords[i] = *self.iters[i].peek().unwrap();
-            }
-        }
-
-        if refill {
-            None
-        } else if self.ranges.len() == 2 {
-            Some(ProductCoords::Pair([coords[0], coords[1]]))
-        } else if self.ranges.len() == 3 {
-            Some(ProductCoords::Triple([coords[0], coords[1], coords[2]]))
-        } else {
-            Some(ProductCoords::Dynamic(coords.clone()))
-        }
-    }
-}
-
 impl<'a, T> IdRangeProduct<T>
 where
     T: IdRange,
@@ -146,14 +56,6 @@ where
         self.ranges.iter()
     }
 
-    fn iter_products(&'a self) -> IdRangeProductIter<'a, T> {
-        IdRangeProductIter {
-            ranges: &self.ranges,
-            coords: vec![0; self.ranges.len()],
-            iters: self.ranges.iter().map(|r| r.iter().peekable()).collect(),
-        }
-    }
-
     fn len(&self) -> usize {
         self.ranges.iter().map(|r| r.len()).product()
     }
@@ -191,30 +93,6 @@ where
 {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         f.write_str(&self.products.iter().join(","))
-    }
-}
-
-#[derive(Debug, Clone)]
-pub(crate) struct IdSetIter<'a, T>
-where
-    T: IdRange,
-{
-    product_iter: std::slice::Iter<'a, IdRangeProduct<T>>,
-    range_iter: Option<IdRangeProductIter<'a, T>>,
-}
-
-impl<'a, T> Iterator for IdSetIter<'a, T>
-where
-    T: IdRange,
-{
-    type Item = ProductCoords;
-    fn next(&mut self) -> Option<Self::Item> {
-        loop {
-            if let Some(coords) = self.range_iter.as_mut()?.next() {
-                return Some(coords);
-            }
-            self.range_iter = Some(self.product_iter.next()?.iter_products());
-        }
     }
 }
 
@@ -438,15 +316,6 @@ where
             products: Vec::new(),
         }
     }
-
-    pub fn iter(&self) -> IdSetIter<'_, T> {
-        let mut product_iter = self.products.iter();
-        let range_iter = product_iter.next().map(|p| p.iter_products());
-        IdSetIter {
-            product_iter,
-            range_iter,
-        }
-    }
 }
 
 /// Splits products which have the ranges of `prefix` on their first axes
@@ -620,86 +489,5 @@ mod tests {
         ]);
         expected.products[1].ranges[2] = range(0, 1).union(&range(4, 5));
         assert_eq!(split, expected);
-    }
-
-    #[test]
-    fn test_idrangeproduct_iter() {
-        /* Empty rangeproduct */
-        let mut idpr = IdRangeProduct::<IdRangeList> { ranges: vec![] };
-
-        assert_eq!(
-            idpr.iter_products().collect::<Vec<_>>(),
-            Vec::<ProductCoords>::new()
-        );
-
-        /* 2D */
-        idpr = IdRangeProduct::<IdRangeList> {
-            ranges: vec![IdRangeList::from(vec![0, 1]), IdRangeList::from(vec![2, 3])],
-        };
-
-        assert_eq!(
-            idpr.iter_products().collect::<Vec<_>>(),
-            vec![
-                ProductCoords::Pair([0, 2]),
-                ProductCoords::Pair([0, 3]),
-                ProductCoords::Pair([1, 2]),
-                ProductCoords::Pair([1, 3])
-            ]
-        );
-
-        /* 3D */
-        idpr = IdRangeProduct::<IdRangeList> {
-            ranges: vec![
-                IdRangeList::from(vec![0, 1]),
-                IdRangeList::from(vec![2, 3]),
-                IdRangeList::from(vec![5, 6]),
-            ],
-        };
-
-        assert_eq!(
-            idpr.iter_products().collect::<Vec<_>>(),
-            vec![
-                ProductCoords::Triple([0, 2, 5]),
-                ProductCoords::Triple([0, 2, 6]),
-                ProductCoords::Triple([0, 3, 5]),
-                ProductCoords::Triple([0, 3, 6]),
-                ProductCoords::Triple([1, 2, 5]),
-                ProductCoords::Triple([1, 2, 6]),
-                ProductCoords::Triple([1, 3, 5]),
-                ProductCoords::Triple([1, 3, 6])
-            ]
-        );
-
-        /* ND */
-        idpr = IdRangeProduct::<IdRangeList> {
-            ranges: vec![
-                IdRangeList::from(vec![0, 1]),
-                IdRangeList::from(vec![2, 3]),
-                IdRangeList::from(vec![5, 6]),
-                IdRangeList::from(vec![7, 8]),
-            ],
-        };
-
-        assert_eq!(
-            idpr.iter_products().collect::<Vec<_>>(),
-            vec![
-                ProductCoords::Dynamic(vec![0, 2, 5, 7]),
-                ProductCoords::Dynamic(vec![0, 2, 5, 8]),
-                ProductCoords::Dynamic(vec![0, 2, 6, 7]),
-                ProductCoords::Dynamic(vec![0, 2, 6, 8]),
-                ProductCoords::Dynamic(vec![0, 3, 5, 7]),
-                ProductCoords::Dynamic(vec![0, 3, 5, 8]),
-                ProductCoords::Dynamic(vec![0, 3, 6, 7]),
-                ProductCoords::Dynamic(vec![0, 3, 6, 8]),
-                ProductCoords::Dynamic(vec![1, 2, 5, 7]),
-                ProductCoords::Dynamic(vec![1, 2, 5, 8]),
-                ProductCoords::Dynamic(vec![1, 2, 6, 7]),
-                ProductCoords::Dynamic(vec![1, 2, 6, 8]),
-                ProductCoords::Dynamic(vec![1, 3, 5, 7]),
-                ProductCoords::Dynamic(vec![1, 3, 5, 8]),
-                ProductCoords::Dynamic(vec![1, 3, 6, 7]),
-                ProductCoords::Dynamic(vec![1, 3, 6, 8])
-            ]
-        );
     }
 }

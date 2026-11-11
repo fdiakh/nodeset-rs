@@ -353,7 +353,7 @@ impl IdRangeOffset {
     }
 }
 
-#[derive(Debug, PartialEq, Eq, Clone)]
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
 /// Optimizes the translation of a rank to a zero-padded id by caching
 /// costly intermediate computations
 pub(crate) struct CachedTranslation {
@@ -374,8 +374,26 @@ impl CachedTranslation {
         }
     }
 
-    pub fn padding(&self) -> u32 {
-        self.pad
+    /// Returns the number of digits of the zero-padded id
+    pub(crate) fn num_digits(&self) -> usize {
+        self.pad as usize
+    }
+
+    /// Returns whether this id directly follows `other` and has the same
+    /// number of digits
+    pub(crate) fn is_successor_of(&self, other: &Self) -> bool {
+        self.pad == other.pad && self.id == other.id + 1
+    }
+
+    /// Writes the zero-padded id as ASCII digits
+    ///
+    /// `digits` must be `num_digits()` long.
+    pub(crate) fn write_digits(&self, digits: &mut [u8]) {
+        let mut id = self.id;
+        for digit in digits.iter_mut().rev() {
+            *digit = b'0' + (id % 10) as u8;
+            id /= 10;
+        }
     }
 
     /// Maps a rank to a zero-padded id and returns it along with cached

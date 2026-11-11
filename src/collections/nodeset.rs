@@ -1,11 +1,12 @@
+use super::idset::IdRangeProduct;
 use super::parsers::CustomError;
 use super::parsers::Parser;
 use crate::idrange::CachedTranslation;
 use crate::idrange::IdRange;
 use crate::idrange::IdRangeBuilder;
 use crate::idrange::RangeStepError;
+use crate::IdSet;
 use crate::Resolver;
-use crate::{IdSet, IdSetIter};
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 use std::fmt;
@@ -58,104 +59,208 @@ pub struct NodeSetIter<'a, T>
 where
     T: IdRange,
 {
-    dim_iter:
-        std::iter::Peekable<std::collections::btree_map::Iter<'a, NodeSetDimensions, IdSetKind<T>>>,
-    set_iter: IdSetIterKind<'a, T>,
-    cache: Option<CachedTranslation>,
+    /// Remaining base names of the set
+    dim_iter: std::collections::btree_map::Iter<'a, NodeSetDimensions, IdSetKind<T>>,
+    /// Base name which `products` belong to
+    dims: Option<&'a NodeSetDimensions>,
+    /// Remaining products of ranges of `dims`
+    products: std::slice::Iter<'a, IdRangeProduct<T>>,
+    /// Names of the nodes of the product which is being iterated
+    names: Option<ProductNames<'a, T>>,
 }
 
-#[derive(Debug, Clone)]
-enum IdSetIterKind<'a, T>
+impl<'a, T> NodeSetIter<'a, T>
 where
     T: IdRange,
 {
-    None,
-    Single(T::Iter<'a>),
-    Multiple(IdSetIter<'a, T>),
+    fn new(dims: &'a BTreeMap<NodeSetDimensions, IdSetKind<T>>) -> Self {
+        Self {
+            dim_iter: dims.iter(),
+            dims: None,
+            products: [].iter(),
+            names: None,
+        }
+    }
+
+    /// Returns the name of the next node as UTF-8 bytes
+    ///
+    /// The name is only valid until the next call, which allows to go through
+    /// the names of a set without allocating memory for each of them.
+    pub fn next_bytes(&mut self) -> Option<&[u8]> {
+        loop {
+            if self.names.as_mut().is_some_and(|names| names.advance()) {
+                break;
+            }
+
+            if let (Some(dims), Some(product)) = (self.dims, self.products.next()) {
+                self.names = Some(ProductNames::new(dims, &product.ranges));
+                continue;
+            }
+
+            let Some((dims, set)) = self.dim_iter.next() else {
+                self.names = None;
+                return None;
+            };
+            self.dims = None;
+            self.names = match set {
+                IdSetKind::None => Some(ProductNames::new(dims, &[])),
+                IdSetKind::Single(range) => {
+                    Some(ProductNames::new(dims, std::slice::from_ref(range)))
+                }
+                IdSetKind::Multiple(set) => {
+                    self.dims = Some(dims);
+                    self.products = set.products.iter();
+                    None
+                }
+            };
+        }
+
+        self.names.as_ref().map(|names| names.name.as_slice())
+    }
 }
 
-impl<'b, T> NodeSetIter<'b, T>
-where
-    T: IdRange,
-{
-    fn new(dims: &'b BTreeMap<NodeSetDimensions, IdSetKind<T>>) -> Self {
-        let mut it = Self {
-            dim_iter: dims.iter().peekable(),
-            set_iter: IdSetIterKind::None,
-            cache: None,
-        };
-        it.init_dims();
-        it
-    }
-
-    fn next_dims(&mut self) {
-        self.dim_iter.next();
-        self.cache = None;
-        self.init_dims()
-    }
-
-    fn init_dims(&mut self) {
-        self.set_iter = self
-            .dim_iter
-            .peek()
-            .map(|s| match s.1 {
-                IdSetKind::None => IdSetIterKind::None,
-                IdSetKind::Single(s) => IdSetIterKind::Single(s.iter()),
-                IdSetKind::Multiple(s) => IdSetIterKind::Multiple(s.iter()),
-            })
-            .unwrap_or(IdSetIterKind::None);
-    }
-}
-
-impl<'b, T> Iterator for NodeSetIter<'b, T>
+impl<T> Iterator for NodeSetIter<'_, T>
 where
     T: IdRange,
 {
     type Item = String;
 
     fn next(&mut self) -> Option<Self::Item> {
-        loop {
-            let dim = self.dim_iter.peek()?.0;
+        self.next_bytes()
+            .map(|name| String::from_utf8(name.to_vec()).expect("node names should be valid UTF-8"))
+    }
+}
 
-            match &mut self.set_iter {
-                IdSetIterKind::None => {
-                    self.next_dims();
-                    return Some(dim.dimnames[0].clone());
-                }
-                IdSetIterKind::Single(set_iter) => {
-                    if let Some(coord) = set_iter.next() {
-                        let cache = self
-                            .cache
-                            .as_ref()
-                            .map(|c| c.interpolate(coord))
-                            .unwrap_or_else(|| CachedTranslation::new(coord));
+/// Generates the names of the nodes of a product of ranges
+///
+/// The name of the current node is kept in a buffer in which only the digits
+/// that differ from the previous node are updated.
+#[derive(Debug, Clone)]
+struct ProductNames<'a, T>
+where
+    T: IdRange,
+{
+    /// Base name of the nodes
+    dims: &'a NodeSetDimensions,
+    /// Ranges of ids of each axis
+    ranges: &'a [T],
+    /// Position in the range of each axis
+    iters: Vec<T::Iter<'a>>,
+    /// Current id of each axis
+    ids: Vec<CachedTranslation>,
+    /// Offset of the digits of each id in `name`
+    offsets: Vec<usize>,
+    /// Name of the current node
+    name: Vec<u8>,
+    /// Whether the first node has been reached
+    started: bool,
+}
 
-                        let mut res = String::with_capacity(
-                            dim.dimnames.iter().map(|s| s.len()).sum::<usize>()
-                                + cache.padding() as usize
-                                + 1,
-                        );
+impl<'a, T> ProductNames<'a, T>
+where
+    T: IdRange,
+{
+    /// Returns a generator positioned before the first node of the product
+    fn new(dims: &'a NodeSetDimensions, ranges: &'a [T]) -> Self {
+        Self {
+            dims,
+            ranges,
+            iters: Vec::with_capacity(ranges.len()),
+            ids: Vec::with_capacity(ranges.len()),
+            offsets: Vec::with_capacity(ranges.len()),
+            name: Vec::new(),
+            started: false,
+        }
+    }
 
-                        dim.fmt_ranges(&mut res, [&cache])
-                            .expect("string format should succeed");
-
-                        self.cache = Some(cache);
-                        return Some(res);
-                    } else {
-                        self.next_dims();
-                    }
-                }
-                IdSetIterKind::Multiple(set_iter) => {
-                    if let Some(coords) = set_iter.next() {
-                        let mut res = String::new();
-                        dim.fmt_ranges(&mut res, coords.iter().map(CachedTranslation::new))
-                            .expect("string format should succeed");
-                        return Some(res);
-                    } else {
-                        self.next_dims();
-                    }
-                }
+    /// Moves to the next node of the product and updates `name` accordingly
+    ///
+    /// Returns false once all nodes have been visited.
+    fn advance(&mut self) -> bool {
+        if !self.started {
+            self.started = true;
+            for range in self.ranges {
+                let mut iter = range.iter();
+                let Some(first) = iter.next() else {
+                    return false;
+                };
+                self.ids.push(CachedTranslation::new(first));
+                self.iters.push(iter);
             }
+            self.write_name();
+            return true;
+        }
+
+        // The last axis changes first. An axis which has no id left starts
+        // again from its first id and the previous axis moves on.
+        let mut resized = false;
+        for axis in (0..self.ranges.len()).rev() {
+            if let Some(rank) = self.iters[axis].next() {
+                resized |= self.set_id(axis, self.ids[axis].interpolate(rank));
+                if resized {
+                    self.write_name();
+                }
+                return true;
+            }
+
+            self.iters[axis] = self.ranges[axis].iter();
+            let first = self.iters[axis]
+                .next()
+                .expect("ranges of a product should not be empty");
+            resized |= self.set_id(axis, CachedTranslation::new(first));
+        }
+
+        false
+    }
+
+    /// Changes the id of an axis and updates its digits in `name`
+    ///
+    /// Returns true if the digits could not be updated because their number
+    /// changed: the whole name has to be written again.
+    fn set_id(&mut self, axis: usize, id: CachedTranslation) -> bool {
+        let previous = std::mem::replace(&mut self.ids[axis], id);
+        let num_digits = id.num_digits();
+        if num_digits != previous.num_digits() {
+            return true;
+        }
+
+        let digits = &mut self.name[self.offsets[axis]..][..num_digits];
+        if id.is_successor_of(&previous) {
+            for digit in digits.iter_mut().rev() {
+                if *digit != b'9' {
+                    *digit += 1;
+                    break;
+                }
+                *digit = b'0';
+            }
+        } else {
+            id.write_digits(digits);
+        }
+
+        false
+    }
+
+    /// Writes the whole name of the current node
+    fn write_name(&mut self) {
+        self.name.clear();
+        self.offsets.clear();
+
+        let mut dimnames = self.dims.dimnames.iter();
+        for id in &self.ids {
+            self.name.extend_from_slice(
+                dimnames
+                    .next()
+                    .expect("should be at least as many names as ranges")
+                    .as_bytes(),
+            );
+            let offset = self.name.len();
+            self.offsets.push(offset);
+            self.name.resize(offset + id.num_digits(), b'0');
+            id.write_digits(&mut self.name[offset..]);
+        }
+
+        if let Some(suffix) = dimnames.next() {
+            self.name.extend_from_slice(suffix.as_bytes());
         }
     }
 }
@@ -758,6 +863,7 @@ mod tests {
         test_nodeset_len,
         test_nodeset_fold,
         test_nodeset_iter,
+        test_nodeset_iter_exhausted,
         test_nodeset_padded,
         test_nodeset_fold_digit_boundaries,
         test_nodeset_parse_operators,
@@ -1026,11 +1132,64 @@ mod tests {
         );
     }
 
+    /// Returns the nodes of a set in the order they are iterated
+    fn parse_to_list<T: IdRange>(ns: &str) -> Vec<String> {
+        ns.parse::<NodeSet<T>>().unwrap().iter().collect()
+    }
+
     fn test_nodeset_iter<T: IdRange>() {
         assert_eq!(
             parse_to_vec::<T>("a[1-2]b[1-2]").unwrap(),
             vec!["a1b1", "a1b2", "a2b1", "a2b2"]
         );
+
+        // The last axis changes first
+        let mut expected = Vec::new();
+        for (x, y, z, w) in itertools::iproduct!(0..2, 2..4, 5..7, 7..9) {
+            expected.push(format!("x{x}y{y}z{z}w{w}"));
+        }
+        assert_eq!(parse_to_list::<T>("x[0-1]y[2-3]z[5-6]w[7-8]"), expected);
+
+        // Ids whose number of digits changes
+        assert_eq!(
+            parse_to_list::<T>("a[8-11]"),
+            vec!["a8", "a9", "a10", "a11"]
+        );
+        assert_eq!(
+            parse_to_list::<T>("a[098-101]"),
+            vec!["a098", "a099", "a100", "a101"]
+        );
+        assert_eq!(
+            parse_to_list::<T>("r[9-10]c[99-100]"),
+            vec!["r9c99", "r9c100", "r10c99", "r10c100"]
+        );
+
+        // Several base names, with a suffix or without id
+        assert_eq!(
+            parse_to_list::<T>("c3,b,a[1-2]-ib"),
+            vec!["a1-ib", "a2-ib", "b", "c3"]
+        );
+    }
+
+    fn test_nodeset_iter_exhausted<T: IdRange>() {
+        for ns in ["a[1-2]", "a[1-2]b[1-2]", "a,b", "a[1-2],b[1-2]c[1-2],d", ""] {
+            let ns: NodeSet<T> = ns.parse().unwrap();
+
+            let mut nodes = ns.iter();
+            assert_eq!(nodes.by_ref().count(), ns.len());
+            assert_eq!(nodes.next(), None);
+            assert_eq!(nodes.next_bytes(), None);
+            assert_eq!(nodes.next(), None);
+
+            let mut nodes = ns.iter();
+            let mut count = 0;
+            while nodes.next_bytes().is_some() {
+                count += 1;
+            }
+            assert_eq!(count, ns.len());
+            assert_eq!(nodes.next_bytes(), None);
+            assert_eq!(nodes.next(), None);
+        }
     }
 
     fn test_nodeset_padded<T: IdRange>() {

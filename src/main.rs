@@ -72,12 +72,12 @@ fn main() -> Result<()> {
 
             let mut out = BufWriter::with_capacity(LIST_BUFFER_SIZE, io::stdout().lock());
 
-            if let Some(first) = it.next() {
-                out.write_all(first.as_bytes())?;
+            if let Some(first) = it.next_bytes() {
+                out.write_all(first)?;
             }
-            for node in it {
+            while let Some(node) = it.next_bytes() {
                 out.write_all(separator.as_bytes())?;
-                out.write_all(node.as_bytes())?;
+                out.write_all(node)?;
             }
             out.write_all(b"\n")?;
             out.flush()?;
