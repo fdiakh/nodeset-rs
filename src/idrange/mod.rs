@@ -13,9 +13,7 @@ use std::{error::Error, fmt};
 ///
 /// Ids are handled as ranks which sort zero-padded ids such as
 /// 1 < 9 < 00 < 09 < 10 < 99 < 000.
-pub trait IdRange:
-    Clone + PartialEq + fmt::Debug + fmt::Display + From<Vec<u32>> + From<u32>
-{
+pub trait IdRange: Clone + Ord + fmt::Debug + fmt::Display + From<Vec<u32>> + From<u32> {
     /// Iterator over the ids of a range in increasing order
     type Iter<'a>: Iterator<Item = u32> + Clone + fmt::Debug
     where

@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 use std::fmt::{self, Display};
 
 /// A 1D set of indices stored in a BTreeSet
-#[derive(Debug, PartialEq, Eq, Clone, Default)]
+#[derive(Debug, PartialEq, Eq, Clone, Default, PartialOrd, Ord)]
 pub struct IdRangeTree {
     /// Indexes of the set
     indexes: BTreeSet<u32>,

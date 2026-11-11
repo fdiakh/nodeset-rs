@@ -8,7 +8,7 @@ use std::fmt::{self, Display};
 /// The memory used by the set and the cost of most operations depend on the
 /// number of intervals of contiguous indexes rather than on the number of
 /// indexes.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, PartialOrd, Ord)]
 pub struct IdRangeIntervals {
     /// Bounds of the intervals in strictly increasing order: the first index
     /// of the first interval, the index following its last one, the first

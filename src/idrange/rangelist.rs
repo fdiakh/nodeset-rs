@@ -5,7 +5,7 @@ use std::fmt::{self, Display};
 use std::iter;
 
 /// A 1D set of indexes stored in a Vec
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, PartialOrd, Ord)]
 pub struct IdRangeList {
     /// Indexes in increasing order without duplicates
     indexes: Vec<u32>,
