@@ -52,7 +52,7 @@ impl<T> Default for NodeSet<T> {
 /// This iterator is created by the `iter` method on `NodeSet`.
 pub struct NodeSetIter<'a, T>
 where
-    T: IdRange + fmt::Display + PartialEq + Clone + fmt::Display + fmt::Debug,
+    T: IdRange,
 {
     dim_iter:
         std::iter::Peekable<std::collections::btree_map::Iter<'a, NodeSetDimensions, IdSetKind<T>>>,
@@ -63,7 +63,7 @@ where
 #[derive(Debug, Clone)]
 enum IdSetIterKind<'a, T>
 where
-    T: IdRange + fmt::Display + PartialEq + Clone + fmt::Display + fmt::Debug,
+    T: IdRange,
 {
     None,
     Single(T::SelfIter<'a>),
@@ -72,7 +72,7 @@ where
 
 impl<'b, T> NodeSetIter<'b, T>
 where
-    T: IdRange + fmt::Display + PartialEq + Clone + fmt::Display + fmt::Debug,
+    T: IdRange,
 {
     fn new(dims: &'b BTreeMap<NodeSetDimensions, IdSetKind<T>>) -> Self {
         let mut it = Self {
@@ -105,7 +105,7 @@ where
 
 impl<'b, T> Iterator for NodeSetIter<'b, T>
 where
-    T: IdRange + fmt::Display + PartialEq + Clone + fmt::Display + fmt::Debug,
+    T: IdRange,
 {
     type Item = String;
 
@@ -158,7 +158,7 @@ where
 
 impl<T> NodeSet<T>
 where
-    T: IdRange + PartialEq + Clone + fmt::Display + fmt::Debug,
+    T: IdRange,
 {
     /// Returns the number of elements in the set
     pub fn len(&self) -> usize {
@@ -362,7 +362,7 @@ impl<T> From<NodeSet<T>> for UnionBuilder<T> {
 
 impl<T> UnionBuilder<T>
 where
-    T: IdRange + PartialEq + Clone + fmt::Display + fmt::Debug,
+    T: IdRange,
 {
     /// Adds elements from `other` to the union
     pub(crate) fn extend(&mut self, other: &NodeSet<T>) {
@@ -412,7 +412,7 @@ where
 
 impl<T> std::str::FromStr for NodeSet<T>
 where
-    T: IdRange + PartialEq + Clone + fmt::Display + fmt::Debug,
+    T: IdRange,
 {
     type Err = NodeSetParseError;
 
@@ -495,7 +495,7 @@ impl NodeSetDimensions {
 
 impl<T> fmt::Display for NodeSet<T>
 where
-    T: IdRange + fmt::Display + PartialEq + Clone + fmt::Display + fmt::Debug,
+    T: IdRange,
 {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         let mut first = true;

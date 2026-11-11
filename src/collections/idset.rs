@@ -59,7 +59,7 @@ impl Iterator for ProductCoordsIter<'_> {
 
 impl<'a, T> Iterator for IdRangeProductIter<'a, T>
 where
-    T: IdRange + Clone,
+    T: IdRange,
 {
     type Item = ProductCoords;
 
@@ -103,7 +103,7 @@ where
 
 impl<'a, T> IdRangeProduct<T>
 where
-    T: IdRange + Display + Clone + Debug,
+    T: IdRange,
 {
     fn intersection(&'a self, other: &'a Self) -> Option<IdRangeProduct<T>> {
         let mut ranges = Vec::<T>::new();
@@ -198,7 +198,7 @@ where
 #[derive(Debug, Clone)]
 pub(crate) struct IdSetIter<'a, T>
 where
-    T: IdRange + Display,
+    T: IdRange,
 {
     product_iter: std::slice::Iter<'a, IdRangeProduct<T>>,
     range_iter: Option<IdRangeProductIter<'a, T>>,
@@ -206,7 +206,7 @@ where
 
 impl<'a, T> Iterator for IdSetIter<'a, T>
 where
-    T: IdRange + Display + Clone + Debug,
+    T: IdRange,
 {
     type Item = ProductCoords;
     fn next(&mut self) -> Option<Self::Item> {
@@ -221,7 +221,7 @@ where
 
 impl<T> IdSet<T>
 where
-    T: IdRange + PartialEq + Clone + Display + Debug,
+    T: IdRange,
 {
     pub(crate) fn fmt_dims(&self, f: &mut fmt::Formatter, dims: &NodeSetDimensions) -> fmt::Result {
         let mut first = true;
