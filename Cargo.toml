@@ -39,7 +39,8 @@ auto_enums = "0.8.7"
 [dev-dependencies]
 env_logger = "0.11.8"
 tempfile = "3.23.0"
-criterion = { version = "0.5", features = ["html_reports"] }
+proptest = "1.11.0"
+criterion = { version = "0.7.0", features = ["html_reports"] }
 
 [profile.release]
 debug = true
