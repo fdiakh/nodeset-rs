@@ -9,7 +9,9 @@ use std::{error::Error, fmt};
 pub trait SortedIterator: Iterator {}
 
 /// Interface for a 1-dimensional range of integers
-pub trait IdRange: From<Vec<u32>> + From<u32> {
+pub trait IdRange:
+    Clone + PartialEq + fmt::Debug + fmt::Display + From<Vec<u32>> + From<u32>
+{
     type SelfIter<'a>: Iterator<Item = u32> + Clone + fmt::Debug
     where
         Self: 'a;

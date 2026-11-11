@@ -9,7 +9,6 @@ use serde::Deserialize;
 use shellexpand::env_with_context_no_errors;
 use std::collections::HashMap;
 use std::fmt::Debug;
-use std::fmt::Display;
 use std::fs;
 use std::io::BufReader;
 use std::path::Path;
@@ -136,7 +135,7 @@ impl Resolver {
     /// Resolve a group name to a NodeSet
     ///
     /// If `source` is None, the default group source of the resolver is used.
-    pub fn resolve<T: IdRange + PartialEq + Clone + Display + Debug>(
+    pub fn resolve<T: IdRange>(
         &self,
         source: Option<&str>,
         group: &str,
@@ -156,10 +155,7 @@ impl Resolver {
     /// List groups from a source
     ///
     /// If `source` is None, the default group source of the resolver is used.
-    pub fn list_groups<T: IdRange + PartialEq + Clone + Display + Debug>(
-        &self,
-        source: Option<&str>,
-    ) -> NodeSet<T> {
+    pub fn list_groups<T: IdRange>(&self, source: Option<&str>) -> NodeSet<T> {
         let source = source.unwrap_or(self.default_source.as_str());
 
         Parser::default()
@@ -176,9 +172,7 @@ impl Resolver {
     /// List groups from all sources
     ///
     /// Returns a list of tuples with the source name and the group name
-    pub fn list_all_groups<T: IdRange + PartialEq + Clone + Display + Debug>(
-        &self,
-    ) -> impl Iterator<Item = (&str, NodeSet<T>)> {
+    pub fn list_all_groups<T: IdRange>(&self) -> impl Iterator<Item = (&str, NodeSet<T>)> {
         self.sources.iter().map(|(source, groups)| {
             (
                 source.as_str(),

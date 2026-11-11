@@ -24,8 +24,6 @@ use nom::{
 };
 use std::convert::TryInto;
 
-use std::fmt;
-
 fn is_nodeset_char(c: char) -> bool {
     is_source_char(c) || c == ':'
 }
@@ -53,7 +51,7 @@ impl<'a> Parser<'a> {
     /// Parse a string into a nodeset
     pub fn parse<T>(self, i: &str) -> Result<NodeSet<T>, NodeSetParseError>
     where
-        T: IdRange + PartialEq + Clone + fmt::Display + fmt::Debug,
+        T: IdRange,
     {
         let mut ns = all_consuming(|i| self.expr(i))
             .parse(i)
@@ -70,7 +68,7 @@ impl<'a> Parser<'a> {
 
     fn expr<T>(self, i: &str) -> IResult<&str, NodeSet<T>, CustomError<&str>>
     where
-        T: IdRange + PartialEq + Clone + fmt::Display + fmt::Debug,
+        T: IdRange,
     {
         delimited(
             multispace0,
@@ -126,7 +124,7 @@ impl<'a> Parser<'a> {
 
     fn term<T>(self, i: &str) -> IResult<&str, NodeSet<T>, CustomError<&str>>
     where
-        T: IdRange + PartialEq + Clone + fmt::Display + fmt::Debug,
+        T: IdRange,
     {
         alt((
             |i| self.group_or_nodeset(i),
@@ -146,21 +144,21 @@ impl<'a> Parser<'a> {
 
     fn group_or_nodeset<T>(self, i: &str) -> IResult<&str, NodeSet<T>, CustomError<&str>>
     where
-        T: IdRange + PartialEq + Clone + fmt::Display + fmt::Debug,
+        T: IdRange,
     {
         alt((Self::rangeset, Self::nodeset, |i| self.group(i))).parse(i)
     }
 
     fn nodeset_or_rangeset<T>(i: &str) -> IResult<&str, NodeSet<T>, CustomError<&str>>
     where
-        T: IdRange + PartialEq + Clone + fmt::Display + fmt::Debug,
+        T: IdRange,
     {
         alt((Self::nodeset, Self::rangeset)).parse(i)
     }
 
     fn rangeset<T>(i: &str) -> IResult<&str, NodeSet<T>, CustomError<&str>>
     where
-        T: IdRange + PartialEq + Clone + fmt::Display + fmt::Debug,
+        T: IdRange,
     {
         map_res(
             pair(
@@ -192,21 +190,21 @@ impl<'a> Parser<'a> {
 
     fn nodeset<T>(i: &str) -> IResult<&str, NodeSet<T>, CustomError<&str>>
     where
-        T: IdRange + PartialEq + Clone + fmt::Display + fmt::Debug,
+        T: IdRange,
     {
         Self::set(i, false)
     }
 
     fn sourceset<T>(i: &str) -> IResult<&str, NodeSet<T>, CustomError<&str>>
     where
-        T: IdRange + PartialEq + Clone + fmt::Display + fmt::Debug,
+        T: IdRange,
     {
         Self::set(i, true)
     }
 
     fn set<T>(i: &str, source: bool) -> IResult<&str, NodeSet<T>, CustomError<&str>>
     where
-        T: IdRange + PartialEq + Clone + fmt::Display + fmt::Debug,
+        T: IdRange,
     {
         let parser = if source {
             Self::source_component
@@ -283,7 +281,7 @@ impl<'a> Parser<'a> {
     #[auto_enum]
     fn group<T>(self, i: &str) -> IResult<&str, NodeSet<T>, CustomError<&str>>
     where
-        T: IdRange + PartialEq + Clone + fmt::Display + fmt::Debug,
+        T: IdRange,
     {
         map(
             pair(
@@ -342,7 +340,7 @@ impl<'a> Parser<'a> {
         i: &str,
     ) -> IResult<&str, (Option<NodeSet<T>>, Option<NodeSet<T>>), CustomError<&str>>
     where
-        T: IdRange + PartialEq + Clone + fmt::Display + fmt::Debug,
+        T: IdRange,
     {
         alt((
             map(pair(Self::sourceset, tag(":*")), |source| {
