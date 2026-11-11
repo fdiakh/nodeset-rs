@@ -11,9 +11,11 @@ use std::fmt;
 
 /// An unordered collection of nodes indexed in one or more dimensions.
 ///
-/// Two implementations are provided:
+/// Three implementations are provided:
 /// * `NodeSet<IdRangeList>` which stores node indices in Vecs
 /// * `NodeSet<IdRangeTree>` which stores node indices in BTrees
+/// * `NodeSet<IdRangeIntervals>` which stores intervals of contiguous node
+///   indices
 ///
 /// By default `IdRangeList` are used as they are faster to build for one shot
 /// operations which are the most common, especially when using the CLI.
@@ -599,7 +601,7 @@ pub enum NodeSetParseError {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::idrange::{IdRangeList, IdRangeTree};
+    use crate::idrange::{IdRangeIntervals, IdRangeList, IdRangeTree};
 
     /// Defines tests which call test functions with each range implementation
     macro_rules! range_tests {
@@ -614,6 +616,11 @@ mod tests {
                     #[test]
                     fn tree() {
                         super::$test::<super::IdRangeTree>();
+                    }
+
+                    #[test]
+                    fn intervals() {
+                        super::$test::<super::IdRangeIntervals>();
                     }
                 }
             )*

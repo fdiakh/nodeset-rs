@@ -1,8 +1,10 @@
+mod intervals;
 #[cfg(test)]
 mod proptests;
 mod rangelist;
 mod rangetree;
 
+pub use intervals::IdRangeIntervals;
 pub use rangelist::IdRangeList;
 pub use rangetree::IdRangeTree;
 use std::{error::Error, fmt};

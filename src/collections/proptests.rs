@@ -1,7 +1,7 @@
 //! Property tests comparing node sets with a model made of a set of names
 
 use crate::idrange::IdRange;
-use crate::{IdRangeList, IdRangeTree, NodeSet};
+use crate::{IdRangeIntervals, IdRangeList, IdRangeTree, NodeSet};
 use proptest::prelude::*;
 use std::collections::BTreeSet;
 
@@ -165,12 +165,14 @@ proptest! {
     fn folding_round_trips(names in names()) {
         check_round_trip::<IdRangeList>(&names)?;
         check_round_trip::<IdRangeTree>(&names)?;
+        check_round_trip::<IdRangeIntervals>(&names)?;
     }
 
     #[test]
     fn operations_match_model(a in names(), b in names()) {
         check_operations::<IdRangeList>(&a, &b)?;
         check_operations::<IdRangeTree>(&a, &b)?;
+        check_operations::<IdRangeIntervals>(&a, &b)?;
     }
 
     #[test]
@@ -178,5 +180,6 @@ proptest! {
         let reference = describe::<IdRangeList>(&names);
 
         prop_assert_eq!(&describe::<IdRangeTree>(&names), &reference);
+        prop_assert_eq!(&describe::<IdRangeIntervals>(&names), &reference);
     }
 }
