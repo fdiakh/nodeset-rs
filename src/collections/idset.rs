@@ -1,4 +1,4 @@
-use crate::idrange::IdRange;
+use crate::idrange::{IdRange, IdRangeBuilder};
 use itertools::Itertools;
 use log::trace;
 use std::fmt::{self, Debug, Display};
@@ -18,7 +18,7 @@ where
 {
     ranges: &'a Vec<T>,
     coords: Vec<u32>,
-    iters: Vec<std::iter::Peekable<T::SelfIter<'a>>>,
+    iters: Vec<std::iter::Peekable<T::Iter<'a>>>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -109,7 +109,7 @@ where
         let mut ranges = Vec::<T>::new();
 
         for (sidr, oidr) in self.ranges.iter().zip(other.ranges.iter()) {
-            let rng = T::from_sorted(sidr.intersection(oidr));
+            let rng = sidr.intersection(oidr);
             if rng.is_empty() {
                 return None;
             }
@@ -124,7 +124,7 @@ where
 
         let mut next_ranges = self.ranges.clone();
         for (i, (sidr, oidr)) in self.ranges.iter().zip(other.ranges.iter()).enumerate() {
-            let rng = T::from_sorted(sidr.difference(oidr));
+            let rng = sidr.difference(oidr);
             if rng.is_empty() {
                 continue;
             }
@@ -136,16 +136,10 @@ where
             ranges[i] = rng;
             products.push(IdRangeProduct { ranges });
 
-            next_ranges[i] = T::from_sorted(oidr.intersection(sidr));
+            next_ranges[i] = oidr.intersection(sidr);
         }
 
         products
-    }
-
-    fn prepare_sort(&mut self) {
-        for r in &mut self.ranges {
-            r.sort();
-        }
     }
 
     fn iter(&self) -> std::slice::Iter<'_, T> {
@@ -247,8 +241,8 @@ where
     fn sort(&mut self, skip: usize) {
         self.products[skip..].sort_unstable_by(|a, b| {
             for (ai, bi) in a.iter().zip(b.iter()) {
-                let ai0 = ai.iter().next();
-                let bi0 = bi.iter().next();
+                let ai0 = ai.first();
+                let bi0 = bi.first();
 
                 match ai0.cmp(&bi0) {
                     std::cmp::Ordering::Less => return std::cmp::Ordering::Less,
@@ -335,11 +329,11 @@ where
                 trace!("Checking if we can split p1: {p1} and p2: {p2} to create a common range",);
                 let num_axis = p1.num_axis();
                 for (axis, (r1, r2)) in p1.iter().zip(p2.iter()).enumerate() {
-                    intersect = r2.intersection(r1).next().is_some();
+                    intersect = !r2.is_disjoint(r1);
                     if !intersect && (axis < num_axis - 1 || !split) {
                         trace!("Dimension {axis} does not intersect and we have not split yet or are finished");
                         keep = true;
-                        if p1.ranges[0].iter().last() < p2.ranges[0].iter().next() {
+                        if p1.ranges[0].last() < p2.ranges[0].first() {
                             trace!("Further products cannot intersect with p1");
                             term = true;
                         }
@@ -373,9 +367,9 @@ where
                     } else {
                         trace!("Dimension {axis} intersects: split products");
                         split = true;
-                        inter_p.ranges.push(T::from_sorted(r1.intersection(r2)));
-                        if r1.difference(r2).next().is_some() {
-                            let diff = vec![T::from_sorted(r1.difference(r2))];
+                        inter_p.ranges.push(r1.intersection(r2));
+                        if !r1.is_subset(r2) {
+                            let diff = vec![r1.difference(r2)];
                             let new_iter = inter_p.ranges[0..axis]
                                 .iter()
                                 .chain(&diff)
@@ -388,8 +382,8 @@ where
                                 new_products[new_products.len() - 1]
                             );
                         }
-                        if r2.difference(r1).next().is_some() {
-                            let diff = vec![T::from_sorted(r2.difference(r1))];
+                        if !r2.is_subset(r1) {
+                            let diff = vec![r2.difference(r1)];
                             let new_iter = inter_p.ranges[0..axis]
                                 .iter()
                                 .chain(&diff)
@@ -450,6 +444,7 @@ where
                     idx1 += 1;
                     continue;
                 }
+                let mut merged_range: Option<T::Builder> = None;
                 let mut idx2 = idx1 + 1;
                 while idx2 < self.products.len() {
                     if dellst[idx2] {
@@ -467,7 +462,7 @@ where
                                 trace!("Axis {i} differs but we need to merge on axis {merge_axis}: abort");
                                 mergeable = false;
 
-                                if i < merge_axis && r2.iter().next() > r1.iter().next() {
+                                if i < merge_axis && r2.first() > r1.first() {
                                     trace!("Other products cannot intersect with us");
                                     done = true;
                                 }
@@ -477,9 +472,13 @@ where
                     }
                     if mergeable {
                         trace!("Merge both products which only differ in axis {merge_axis}");
-                        let (pp1, pp2) = self.products.split_at_mut(idx2);
-                        pp1[idx1].ranges[merge_axis].set_lazy();
-                        pp1[idx1].ranges[merge_axis].push(&pp2[0].ranges[merge_axis]);
+                        merged_range
+                            .get_or_insert_with(|| {
+                                let mut builder = T::Builder::default();
+                                builder.extend(&self.products[idx1].ranges[merge_axis]);
+                                builder
+                            })
+                            .extend(&self.products[idx2].ranges[merge_axis]);
                         dellst[idx2] = true;
                         merged += 1;
                     }
@@ -488,7 +487,9 @@ where
                     }
                     idx2 += 1
                 }
-                self.products[idx1].ranges[merge_axis].sort();
+                if let Some(builder) = merged_range {
+                    self.products[idx1].ranges[merge_axis] = builder.build();
+                }
                 idx1 += 1;
             }
         }
@@ -506,15 +507,7 @@ where
         );
     }
 
-    fn prepare_sort(&mut self) {
-        for p in &mut self.products {
-            p.prepare_sort()
-        }
-    }
-
     pub fn fold(&mut self) -> &mut Self {
-        self.prepare_sort();
-
         // This is a heuristic to determine whether to do a full split or a
         // minimal split. The minimal split algorithm is O(n^2) in the number of
         // products, so it's not worth using it if the total number of elements
@@ -649,7 +642,6 @@ mod tests {
                 },
             ],
         };
-        idset.prepare_sort();
         idset.minimal_split();
 
         assert_eq!(idset.products.len(), 5);
@@ -789,7 +781,6 @@ mod tests {
                 },
             ],
         };
-        idset.prepare_sort();
         idset.minimal_split();
 
         assert_eq!(idset.products.len(), 4);

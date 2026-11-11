@@ -1,3 +1,5 @@
+#[cfg(test)]
+mod proptests;
 mod rangelist;
 mod rangetree;
 
@@ -5,82 +7,75 @@ pub use rangelist::IdRangeList;
 pub use rangetree::IdRangeTree;
 use std::{error::Error, fmt};
 
-/// Iterators implementing this trait guarantee that their elements are sorted are deduplicated
-pub trait SortedIterator: Iterator {}
-
-/// Interface for a 1-dimensional range of integers
+/// Interface for a 1-dimensional set of ids
+///
+/// Ids are handled as ranks which sort zero-padded ids such as
+/// 1 < 9 < 00 < 09 < 10 < 99 < 000.
 pub trait IdRange:
     Clone + PartialEq + fmt::Debug + fmt::Display + From<Vec<u32>> + From<u32>
 {
-    type SelfIter<'a>: Iterator<Item = u32> + Clone + fmt::Debug
+    /// Iterator over the ids of a range in increasing order
+    type Iter<'a>: Iterator<Item = u32> + Clone + fmt::Debug
     where
         Self: 'a;
 
-    type DifferenceIter<'a>: Iterator<Item = u32> + SortedIterator
-    where
-        Self: 'a;
-    type SymmetricDifferenceIter<'a>: Iterator<Item = u32> + SortedIterator
-    where
-        Self: 'a;
-    type IntersectionIter<'a>: Iterator<Item = u32> + SortedIterator
-    where
-        Self: 'a;
-    type UnionIter<'a>: Iterator<Item = u32> + SortedIterator
-    where
-        Self: 'a;
+    /// Builder of ranges of this type
+    type Builder: IdRangeBuilder<Range = Self>;
+
+    /// Returns an empty range
     fn new() -> Self;
-    /// Makes the range lazy, meaning that it will no longer be automatically sorted or deduplicated when adding elements.
-    ///
-    /// Ensemblist operations will fail while the range is in lazy mode.
-    fn lazy(self) -> Self;
 
-    fn set_lazy(&mut self);
+    /// Returns the ids which are in either range
+    fn union(&self, other: &Self) -> Self;
 
-    /// Restores the range to a non-lazy state. Sorts and deduplicates the range.
-    fn sort(&mut self);
+    /// Returns the ids which are in both ranges
+    fn intersection(&self, other: &Self) -> Self;
 
-    /// Returns an iterator over elements in the range that are not in other range
-    ///
-    /// Fails if the range is lazy. The returned iterator is sorted and deduplicated
-    fn difference<'a>(&'a self, other: &'a Self) -> Self::DifferenceIter<'a>;
+    /// Returns the ids of this range which are not in `other`
+    fn difference(&self, other: &Self) -> Self;
 
-    /// Returns an iterator over elements in either range but not both
-    ///
-    /// Fails if the range is lazy. The returned iterator is sorted and deduplicateda
-    fn symmetric_difference<'a>(&'a self, other: &'a Self) -> Self::SymmetricDifferenceIter<'a>;
+    /// Returns the ids which are in either range but not in both
+    fn symmetric_difference(&self, other: &Self) -> Self;
 
-    /// Returns an iterator over elements in both ranges
-    ///
-    /// Fails if the range is lazy. The returned iterator is sorted and deduplicated
-    fn intersection<'a>(&'a self, other: &'a Self) -> Self::IntersectionIter<'a>;
+    /// Returns whether the ranges have no id in common
+    fn is_disjoint(&self, other: &Self) -> bool;
 
-    /// Returns an iterator over elements in either range
-    ///
-    /// Fails if the range is lazy. The returned iterator is sorted and deduplicated
-    fn union<'a>(&'a self, other: &'a Self) -> Self::UnionIter<'a>;
+    /// Returns whether all the ids of this range are in `other`
+    fn is_subset(&self, other: &Self) -> bool;
 
     /// Returns whether the range contains the given id
-    ///
-    /// Fails if the range is lazy
     fn contains(&self, id: u32) -> bool;
 
-    /// Returns an iterator over elements in the range
-    fn iter(&self) -> Self::SelfIter<'_>;
+    /// Returns an iterator over the ids of the range in increasing order
+    fn iter(&self) -> Self::Iter<'_>;
+
+    /// Returns the lowest id of the range
+    fn first(&self) -> Option<u32>;
+
+    /// Returns the highest id of the range
+    fn last(&self) -> Option<u32>;
 
     /// Returns whether the range is empty
     fn is_empty(&self) -> bool;
 
-    /// Extends the range with another IdRange
-    fn push(&mut self, other: &Self);
+    /// Returns the number of ids in the range
+    fn len(&self) -> usize;
+}
 
-    /// Extends the range with intervals of ranks
+/// Accumulates ids which may be given in any order and more than once to
+/// build a range
+pub trait IdRangeBuilder: Clone + Default + fmt::Debug {
+    /// The type of range which is built
+    type Range;
+
+    /// Adds intervals of ranks
     fn push_idrs(&mut self, ranges: impl RankRanges);
 
-    /// Returns the number of elements in the range
-    fn len(&self) -> usize;
+    /// Adds the ids of a range
+    fn extend(&mut self, range: &Self::Range);
 
-    /// Extends the range with elements from the given iterator
-    fn from_sorted(indexes: impl IntoIterator<Item = u32> + SortedIterator) -> Self;
+    /// Returns the range made of all the ids which were added
+    fn build(self) -> Self::Range;
 }
 
 #[derive(Debug, PartialEq, Eq, Clone)]
@@ -124,17 +119,9 @@ impl fmt::Display for RangeStepError {
 pub trait RankRanges {
     /// Returns a list of rank ranges (start, end, step)
     fn rank_ranges(&self) -> Vec<(u32, u32, u32)>;
-    /// Returns the rank of the first id in the range
-    fn start_rank(&self) -> u32;
 }
 
 impl RankRanges for IdRangeStep {
-    /// Returns the rank of the first id in the range
-    /// Zero-padded ids are sorted such as 1 < 9 < 00 < 09 < 10 < 99 < 000 ...
-    fn start_rank(&self) -> u32 {
-        padded_id_to_rank_exact(self.start, self.pad)
-    }
-
     /// Convert a zero-padded id range into a list of contiguous rank ranges.
     /// While it would be more elegant to return an iterator here but it would
     /// usually only yield very few elements
@@ -221,9 +208,6 @@ impl SingleId {
 impl RankRanges for SingleId {
     fn rank_ranges(&self) -> Vec<(u32, u32, u32)> {
         vec![(self.rank, self.rank, 1)]
-    }
-    fn start_rank(&self) -> u32 {
-        self.rank
     }
 }
 
@@ -326,13 +310,6 @@ impl RankRanges for AffixIdRangeStep {
         }
 
         res
-    }
-
-    fn start_rank(&self) -> u32 {
-        let bound = pow10(self.idrs.pad);
-        let offset = bound * self.high.value;
-
-        padded_id_to_rank_exact(self.idrs.start + offset, self.idrs.pad + self.high.pad)
     }
 }
 

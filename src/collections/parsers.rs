@@ -3,7 +3,9 @@ use super::nodeset::NodeSetDimensions;
 use crate::collections::idset::IdRangeProduct;
 use crate::collections::nodeset::IdSetKind;
 use crate::collections::nodeset::UnionBuilder;
-use crate::idrange::{AffixIdRangeStep, IdRange, IdRangeOffset, IdRangeStep, SingleId};
+use crate::idrange::{
+    AffixIdRangeStep, IdRange, IdRangeBuilder, IdRangeOffset, IdRangeStep, SingleId,
+};
 use crate::{IdSet, NodeSet, NodeSetParseError};
 use auto_enums::auto_enum;
 use nom::bytes::complete::is_a;
@@ -169,7 +171,7 @@ impl<'a> Parser<'a> {
                 let mut ns = NodeSet::lazy();
                 let mut dims = NodeSetDimensions::new();
                 dims.push("");
-                let mut range = T::new().lazy();
+                let mut range = T::Builder::default();
 
                 match idrs {
                     IdRangeComponent::Single(id) => range.push_idrs(id),
@@ -180,8 +182,9 @@ impl<'a> Parser<'a> {
                     }
                 }
 
-                range.sort();
-                ns.bases.entry(dims).or_insert(IdSetKind::Single(range));
+                ns.bases
+                    .entry(dims)
+                    .or_insert(IdSetKind::Single(range.build()));
                 Ok(ns)
             },
         )
@@ -241,7 +244,7 @@ impl<'a> Parser<'a> {
                     .chain(components);
 
                 for (dim, rng) in it {
-                    let mut range = T::new().lazy();
+                    let mut range = T::Builder::default();
 
                     match rng {
                         IdRangeComponent::Single(id) => range.push_idrs(id),
@@ -251,8 +254,7 @@ impl<'a> Parser<'a> {
                             }
                         }
                     }
-                    range.sort();
-                    ranges.push(range);
+                    ranges.push(range.build());
                     dims.push(dim);
                 }
                 if let Some(dim) = suffix {
