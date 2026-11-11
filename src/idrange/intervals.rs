@@ -169,6 +169,10 @@ impl Iterator for IdRangeIntervalsIter<'_> {
 impl IdRangeBuilder for IdRangeIntervalsBuilder {
     type Range = IdRangeIntervals;
 
+    fn push(&mut self, id: u32) {
+        self.indexes.push(id);
+    }
+
     fn push_idrs(&mut self, ranges: impl RankRanges) {
         for (start, end, step) in ranges.rank_ranges() {
             if start == end {

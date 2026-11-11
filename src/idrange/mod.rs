@@ -92,6 +92,9 @@ pub trait IdRangeBuilder: Clone + Default + fmt::Debug {
     /// The type of range which is built
     type Range;
 
+    /// Adds an id
+    fn push(&mut self, id: u32);
+
     /// Adds intervals of ranks
     fn push_idrs(&mut self, ranges: impl RankRanges);
 
