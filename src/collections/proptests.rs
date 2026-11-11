@@ -1,0 +1,182 @@
+//! Property tests comparing node sets with a model made of a set of names
+
+use crate::idrange::IdRange;
+use crate::{IdRangeList, IdRangeTree, NodeSet};
+use proptest::prelude::*;
+use std::collections::BTreeSet;
+
+/// Set operations along with their operator in nodeset expressions
+const OPERATIONS: [(&str, Operation); 4] = [
+    (",", Operation::Union),
+    ("&", Operation::Intersection),
+    ("!", Operation::Difference),
+    ("^", Operation::SymmetricDifference),
+];
+
+/// A set operation between two node sets
+#[derive(Debug, Clone, Copy)]
+enum Operation {
+    Union,
+    Intersection,
+    Difference,
+    SymmetricDifference,
+}
+
+impl Operation {
+    /// Applies the operation to node sets
+    fn apply<T>(self, a: &NodeSet<T>, b: &NodeSet<T>) -> NodeSet<T>
+    where
+        T: IdRange,
+    {
+        match self {
+            Operation::Union => a.union(b),
+            Operation::Intersection => a.intersection(b),
+            Operation::Difference => a.difference(b),
+            Operation::SymmetricDifference => a.symmetric_difference(b),
+        }
+    }
+
+    /// Applies the operation to sets of names
+    fn apply_to_model(self, a: &BTreeSet<String>, b: &BTreeSet<String>) -> BTreeSet<String> {
+        match self {
+            Operation::Union => a.union(b).cloned().collect(),
+            Operation::Intersection => a.intersection(b).cloned().collect(),
+            Operation::Difference => a.difference(b).cloned().collect(),
+            Operation::SymmetricDifference => a.symmetric_difference(b).cloned().collect(),
+        }
+    }
+}
+
+/// Generates an id which is likely to be next to another generated id or to a
+/// change in the number of digits, with or without zero padding
+fn id() -> impl Strategy<Value = String> {
+    let value = prop_oneof![
+        4 => 0u32..25,
+        2 => 95u32..105,
+        1 => 995u32..1005,
+        1 => Just(999_999_999u32),
+    ];
+    let pad =
+        prop_oneof![3 => Just(0usize), 1 => Just(2), 1 => Just(3), 1 => Just(4), 1 => Just(10)];
+
+    (value, pad).prop_map(|(value, pad)| format!("{value:0>pad$}"))
+}
+
+/// Generates the name of a node with one or two dimensions
+fn name() -> impl Strategy<Value = String> {
+    let prefix = prop_oneof![Just("a"), Just("b"), Just("node")];
+    let suffix = prop_oneof![4 => Just(""), 1 => Just("-ib")];
+
+    prop_oneof![
+        3 => (prefix, id(), suffix).prop_map(|(prefix, id, suffix)| format!("{prefix}{id}{suffix}")),
+        1 => (0u32..5, 0u32..5).prop_map(|(x, y)| format!("r{x}c{y}")),
+        1 => (8u32..12, 0u32..3, 0u32..3).prop_map(|(x, y, z)| format!("x{x:02}y{y}z{z}")),
+    ]
+}
+
+/// Generates a list of node names which may contain duplicates
+fn names() -> impl Strategy<Value = Vec<String>> {
+    prop::collection::vec(name(), 0..40)
+}
+
+/// Parses a list of names into a node set
+fn parse<T>(names: &[String]) -> NodeSet<T>
+where
+    T: IdRange,
+{
+    names
+        .join(",")
+        .parse()
+        .expect("generated names should be a valid nodeset")
+}
+
+/// Checks that a node set holds exactly the names of the model
+fn check_same_names<T>(ns: &NodeSet<T>, model: &BTreeSet<String>) -> Result<(), TestCaseError>
+where
+    T: IdRange,
+{
+    let listed: Vec<String> = ns.iter().collect();
+
+    prop_assert_eq!(ns.len(), model.len());
+    prop_assert_eq!(listed.len(), model.len());
+    prop_assert_eq!(&listed.into_iter().collect::<BTreeSet<_>>(), model);
+    prop_assert_eq!(ns.is_empty(), model.is_empty());
+
+    Ok(())
+}
+
+/// Checks that parsing names and parsing the result of their folding give the
+/// same set
+fn check_round_trip<T>(names: &[String]) -> Result<(), TestCaseError>
+where
+    T: IdRange,
+{
+    let model: BTreeSet<String> = names.iter().cloned().collect();
+
+    let ns = parse::<T>(names);
+    check_same_names(&ns, &model)?;
+
+    let folded = ns.to_string();
+    let reparsed = folded.parse::<NodeSet<T>>();
+    prop_assert!(reparsed.is_ok(), "cannot parse {}", folded);
+    let reparsed = reparsed.expect("result should have been checked");
+    check_same_names(&reparsed, &model)?;
+    prop_assert_eq!(reparsed.to_string(), folded);
+
+    Ok(())
+}
+
+/// Checks that set operations give the same result as on sets of names, both
+/// through methods and through operators in an expression
+fn check_operations<T>(a: &[String], b: &[String]) -> Result<(), TestCaseError>
+where
+    T: IdRange,
+{
+    let (model_a, model_b): (BTreeSet<String>, BTreeSet<String>) =
+        (a.iter().cloned().collect(), b.iter().cloned().collect());
+    let (ns_a, ns_b) = (parse::<T>(a), parse::<T>(b));
+
+    for (operator, operation) in OPERATIONS {
+        let model = operation.apply_to_model(&model_a, &model_b);
+
+        check_same_names(&operation.apply(&ns_a, &ns_b), &model)?;
+
+        let expression = format!("({}) {operator} ({})", a.join(","), b.join(" "));
+        let ns = expression.parse::<NodeSet<T>>();
+        prop_assert!(ns.is_ok(), "cannot parse {}", expression);
+        check_same_names(&ns.expect("result should have been checked"), &model)?;
+    }
+
+    Ok(())
+}
+
+/// Returns the folded string and the list of nodes of a set of names
+fn describe<T>(names: &[String]) -> (String, Vec<String>)
+where
+    T: IdRange,
+{
+    let ns = parse::<T>(names);
+
+    (ns.to_string(), ns.iter().collect())
+}
+
+proptest! {
+    #[test]
+    fn folding_round_trips(names in names()) {
+        check_round_trip::<IdRangeList>(&names)?;
+        check_round_trip::<IdRangeTree>(&names)?;
+    }
+
+    #[test]
+    fn operations_match_model(a in names(), b in names()) {
+        check_operations::<IdRangeList>(&a, &b)?;
+        check_operations::<IdRangeTree>(&a, &b)?;
+    }
+
+    #[test]
+    fn implementations_agree(names in names()) {
+        let reference = describe::<IdRangeList>(&names);
+
+        prop_assert_eq!(&describe::<IdRangeTree>(&names), &reference);
+    }
+}

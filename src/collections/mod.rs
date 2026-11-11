@@ -2,6 +2,8 @@ mod config;
 mod idset;
 mod nodeset;
 mod parsers;
+#[cfg(test)]
+mod proptests;
 
 pub use config::Resolver;
 pub(crate) use idset::IdSet;
