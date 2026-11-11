@@ -204,33 +204,12 @@ where
     }
 
     /// Adds elements from `other` to `self`
+    ///
+    /// Multi-dimensional ranges are not folded.
     pub(crate) fn extend_from_nodeset(&mut self, other: &Self) {
-        for (dimname, oset) in other.bases.iter() {
-            match self.bases.get_mut(dimname) {
-                None => {
-                    self.bases.insert(dimname.clone(), oset.clone());
-                }
-                Some(set) => match set {
-                    IdSetKind::None => {
-                        let IdSetKind::None = oset else {
-                            panic!("Mismatched set kinds");
-                        };
-                    }
-                    IdSetKind::Single(set) => {
-                        let IdSetKind::Single(oset) = oset else {
-                            panic!("Mismatched set kinds");
-                        };
-                        set.push(oset);
-                    }
-                    IdSetKind::Multiple(set) => {
-                        let IdSetKind::Multiple(oset) = oset else {
-                            panic!("Mismatched set kinds");
-                        };
-                        set.extend(oset);
-                    }
-                },
-            };
-        }
+        let mut union = UnionBuilder::from(std::mem::take(self));
+        union.extend(other);
+        *self = union.into_nodeset();
     }
 
     /// Returns a new set containing elements found in `self` and `other`
@@ -361,6 +340,73 @@ where
             bases: BTreeMap::new(),
             lazy: true,
         }
+    }
+}
+
+/// A union of node sets under construction
+///
+/// Node sets can be added in any order without sorting the union each time:
+/// its ranges are sorted and deduplicated once, when it is turned into a
+/// `NodeSet`.
+#[derive(Debug)]
+pub(crate) struct UnionBuilder<T> {
+    /// The union, whose one-dimensional ranges may be unsorted
+    set: NodeSet<T>,
+}
+
+impl<T> From<NodeSet<T>> for UnionBuilder<T> {
+    fn from(set: NodeSet<T>) -> Self {
+        Self { set }
+    }
+}
+
+impl<T> UnionBuilder<T>
+where
+    T: IdRange + PartialEq + Clone + fmt::Display + fmt::Debug,
+{
+    /// Adds elements from `other` to the union
+    pub(crate) fn extend(&mut self, other: &NodeSet<T>) {
+        for (dimname, oset) in other.bases.iter() {
+            match self.set.bases.get_mut(dimname) {
+                None => {
+                    self.set.bases.insert(dimname.clone(), oset.clone());
+                }
+                Some(set) => match set {
+                    IdSetKind::None => {
+                        let IdSetKind::None = oset else {
+                            panic!("Mismatched set kinds");
+                        };
+                    }
+                    IdSetKind::Single(set) => {
+                        let IdSetKind::Single(oset) = oset else {
+                            panic!("Mismatched set kinds");
+                        };
+                        set.set_lazy();
+                        set.push(oset);
+                    }
+                    IdSetKind::Multiple(set) => {
+                        let IdSetKind::Multiple(oset) = oset else {
+                            panic!("Mismatched set kinds");
+                        };
+                        set.extend(oset);
+                    }
+                },
+            };
+        }
+    }
+
+    /// Returns the union as a `NodeSet` which is in lazy mode if the set the
+    /// builder was created from was
+    ///
+    /// Multi-dimensional ranges are not folded.
+    pub(crate) fn into_nodeset(mut self) -> NodeSet<T> {
+        for set in self.set.bases.values_mut() {
+            if let IdSetKind::Single(set) = set {
+                set.sort();
+            }
+        }
+
+        self.set
     }
 }
 
@@ -892,6 +938,17 @@ mod tests {
         );
         assert_eq!(parse_to_vec("a1,a, 1a").unwrap(), vec!["1a", "a", "a1"]);
         assert_eq!(parse_to_vec("a1a,a1a1").unwrap(), vec!["a1a", "a1a1"]);
+    }
+
+    #[test]
+    fn test_nodeset_unsorted() {
+        let ns: NodeSet = "a3,a1,a3,a2".parse().unwrap();
+        assert_eq!(ns.to_string(), "a[1-3]");
+        assert_eq!(ns.len(), 3);
+
+        assert_eq!(parse_to_fold("a3,a1 - a2").unwrap(), "a[1,3]");
+        assert_eq!(parse_to_fold("(a3,a1) ^ (a2 a1)").unwrap(), "a[2-3]");
+        assert_eq!(parse_to_fold("a5,a1,a9 & a[1-5]").unwrap(), "a[1,5]");
     }
 
     #[test]
