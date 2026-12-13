@@ -12,6 +12,8 @@ pub struct IdRange {
     /// of the first interval, the index following its last one, the first
     /// index of the second interval and so on.
     bounds: Vec<u32>,
+    /// Number of indexes of the set
+    len: usize,
 }
 
 /// Accumulates indexes in any order to build an `IdRange`
@@ -66,6 +68,8 @@ impl IdRange {
             last += 1;
         }
 
+        self.len -= count(&self.bounds[first..last]);
+        self.len += (merged[1] - merged[0]) as usize;
         self.bounds.splice(first..last, merged);
     }
 
@@ -117,9 +121,7 @@ impl IdRange {
 
     /// Returns the number of ids in the range
     pub(crate) fn len(&self) -> usize {
-        self.intervals()
-            .map(|interval| (interval[1] - interval[0]) as usize)
-            .sum()
+        self.len
     }
 }
 
@@ -183,16 +185,12 @@ impl IdRangeBuilder {
         self.indexes.sort_unstable();
         self.intervals.sort_unstable();
 
-        let from_indexes = IdRange {
-            bounds: coalesce_indexes(&self.indexes),
-        };
+        let from_indexes = IdRange::from_bounds(coalesce_indexes(&self.indexes));
         if self.intervals.is_empty() {
             return from_indexes;
         }
 
-        let from_intervals = IdRange {
-            bounds: coalesce(self.intervals.iter().copied()),
-        };
+        let from_intervals = IdRange::from_bounds(coalesce(self.intervals.iter().copied()));
         if from_indexes.is_empty() {
             return from_intervals;
         }
@@ -205,6 +203,7 @@ impl From<u32> for IdRange {
     fn from(index: u32) -> Self {
         Self {
             bounds: vec![index, following(index)],
+            len: 1,
         }
     }
 }
@@ -287,13 +286,31 @@ impl IdRange {
             bounds.extend_from_slice(&b[j..]);
         }
 
-        Self { bounds }
+        Self::from_bounds(bounds)
+    }
+
+    /// Returns the set of the indexes of intervals given by their bounds
+    ///
+    /// `bounds` must be in strictly increasing order.
+    fn from_bounds(bounds: Vec<u32>) -> Self {
+        Self {
+            len: count(&bounds),
+            bounds,
+        }
     }
 
     /// Returns the intervals as slices of their two bounds
     fn intervals(&self) -> std::slice::ChunksExact<'_, u32> {
         self.bounds.chunks_exact(2)
     }
+}
+
+/// Returns the number of indexes of intervals given by their bounds
+fn count(bounds: &[u32]) -> usize {
+    bounds
+        .chunks_exact(2)
+        .map(|interval| (interval[1] - interval[0]) as usize)
+        .sum()
 }
 
 /// Returns the bounds of the intervals made of sorted indexes
