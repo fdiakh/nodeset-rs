@@ -379,14 +379,7 @@ impl<'a> Parser<'a> {
                     )),
                     opt(parser),
                 ),
-                |(_, components, suffix)| {
-                    // This is a rangeset
-                    if components.is_empty() && suffix.is_none() {
-                        return false;
-                    }
-
-                    true
-                },
+                |(_, components, suffix)| !components.is_empty() || suffix.is_some(),
             ),
             |(prefix, components, suffix)| -> Result<Names, NodeSetParseError> {
                 let components = prefix
