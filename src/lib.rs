@@ -2,6 +2,7 @@
 mod collections;
 mod idrange;
 
+pub use collections::ConfigurationError;
 pub(crate) use collections::IdSet;
 pub use collections::NodeSet;
 pub use collections::NodeSetBuilder;

@@ -9,6 +9,7 @@ mod proptests;
 
 pub use config::Resolver;
 pub(crate) use idset::IdSet;
+pub use nodeset::ConfigurationError;
 pub use nodeset::NodeSet;
 pub use nodeset::NodeSetBuilder;
 pub use nodeset::NodeSetIter;
