@@ -70,12 +70,35 @@ where
     }
 }
 
-#[derive(Debug, Eq, PartialEq, Clone, Default)]
 /// A set of n-dimensional IDs
 ///
 /// Represented internally as a list of products of ranges of ids
+#[derive(Debug, Clone)]
 pub(crate) struct IdSet<T> {
-    pub(crate) products: Vec<IdRangeProduct<T>>,
+    /// Products of ranges which hold the ids of the set
+    products: Vec<IdRangeProduct<T>>,
+    /// Whether `products` are known to be the folded form of the set
+    folded: bool,
+}
+
+impl<T> PartialEq for IdSet<T>
+where
+    T: PartialEq,
+{
+    fn eq(&self, other: &Self) -> bool {
+        self.products == other.products
+    }
+}
+
+impl<T> Eq for IdSet<T> where T: Eq {}
+
+impl<T> Default for IdSet<T>
+where
+    T: IdRange,
+{
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl<T> Display for IdSet<T>
@@ -104,7 +127,24 @@ where
         Ok(())
     }
 
+    /// Returns the products of ranges which hold the ids of the set
+    pub(crate) fn products(&self) -> &[IdRangeProduct<T>] {
+        &self.products
+    }
+
+    /// Adds the ids of a product of ranges
+    pub(crate) fn push(&mut self, product: IdRangeProduct<T>) {
+        self.folded = self.products.is_empty();
+        self.products.push(product);
+    }
+
+    /// Adds the ids of `other`
     pub fn extend(&mut self, other: &Self) {
+        self.folded = if self.products.is_empty() {
+            other.folded
+        } else {
+            self.folded && other.products.is_empty()
+        };
         self.products.extend(other.products.iter().cloned());
     }
 
@@ -117,9 +157,10 @@ where
     /// The resulting products and their order only depend on the nodes of
     /// the set, not on the products they were given as.
     pub fn fold(&mut self) -> &mut Self {
-        if self.products.len() > 1 {
+        if !self.folded {
             self.products = fold_products(std::mem::take(&mut self.products));
             self.sort();
+            self.folded = true;
         }
 
         self
@@ -162,7 +203,7 @@ where
         if products.is_empty() {
             None
         } else {
-            Some(IdSet { products })
+            Some(Self::from_products(products))
         }
     }
 
@@ -180,7 +221,7 @@ where
         if products.is_empty() {
             None
         } else {
-            Some(IdSet { products })
+            Some(Self::from_products(products))
         }
     }
 
@@ -190,7 +231,7 @@ where
         let Some(intersection) = intersection else {
             let mut result = self.products.clone();
             result.extend(other.products.iter().cloned());
-            return Some(IdSet { products: result });
+            return Some(Self::from_products(result));
         };
 
         let ns = self.difference(&intersection);
@@ -208,8 +249,14 @@ where
     }
 
     pub fn new() -> Self {
+        Self::from_products(Vec::new())
+    }
+
+    /// Returns the set of the ids of products of ranges
+    fn from_products(products: Vec<IdRangeProduct<T>>) -> Self {
         IdSet {
-            products: Vec::new(),
+            folded: products.len() < 2,
+            products,
         }
     }
 }
@@ -232,8 +279,8 @@ mod tests {
 
     /// Returns a set made of products given by the bounds of their ranges
     fn idset(products: &[&[(u32, u32)]]) -> IdSet<IdRangeList> {
-        IdSet {
-            products: products
+        IdSet::from_products(
+            products
                 .iter()
                 .map(|ranges| IdRangeProduct {
                     ranges: ranges
@@ -242,7 +289,7 @@ mod tests {
                         .collect(),
                 })
                 .collect(),
-        }
+        )
     }
 
     #[test]

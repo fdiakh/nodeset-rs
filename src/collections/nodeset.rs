@@ -11,7 +11,6 @@ use crate::Resolver;
 use std::borrow::Borrow;
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
-use std::collections::BTreeSet;
 use std::fmt;
 
 /// An unordered collection of nodes indexed in one or more dimensions.
@@ -112,7 +111,7 @@ where
                 }
                 IdSetKind::Multiple(set) => {
                     self.dims = Some(dims);
-                    self.products = set.products.iter();
+                    self.products = set.products().iter();
                     None
                 }
             };
@@ -541,9 +540,6 @@ where
     positions: BTreeMap<NodeSetDimensions, usize>,
     /// Position in `ranges` of the builder which was used last
     last: usize,
-    /// Dimensions of the multi-dimensional ranges of `set` which have to be
-    /// folded
-    unfolded: BTreeSet<NodeSetDimensions>,
 }
 
 impl NodeSetBuilder<crate::IdRangeList> {
@@ -572,7 +568,6 @@ where
             ranges: Vec::new(),
             positions: BTreeMap::new(),
             last: 0,
-            unfolded: BTreeSet::new(),
         }
     }
 }
@@ -645,15 +640,10 @@ where
         match self.set.bases.get_mut(base) {
             None => {
                 let mut set = IdSet::new();
-                set.products.push(product);
+                set.push(product);
                 self.set.bases.insert(base.into(), IdSetKind::Multiple(set));
             }
-            Some(IdSetKind::Multiple(set)) => {
-                set.products.push(product);
-                if !self.set.lazy && !self.unfolded.contains(base) {
-                    self.unfolded.insert(base.into());
-                }
-            }
+            Some(IdSetKind::Multiple(set)) => set.push(product),
             Some(_) => {
                 panic!("Mismatched set kinds");
             }
@@ -681,12 +671,7 @@ where
                     None => {
                         self.set.bases.insert(dimname.clone(), oset.clone());
                     }
-                    Some(IdSetKind::Multiple(set)) => {
-                        set.extend(products);
-                        if !self.set.lazy && !self.unfolded.contains(dimname) {
-                            self.unfolded.insert(dimname.clone());
-                        }
-                    }
+                    Some(IdSetKind::Multiple(set)) => set.extend(products),
                     Some(_) => {
                         panic!("Mismatched set kinds");
                     }
@@ -710,15 +695,8 @@ where
                 }
             }
         }
-        for dimname in self.unfolded {
-            match self.set.bases.get_mut(&dimname) {
-                Some(IdSetKind::Multiple(set)) => {
-                    set.fold();
-                }
-                _ => {
-                    panic!("Mismatched set kinds");
-                }
-            }
+        if !self.set.lazy {
+            self.set.fold();
         }
 
         self.set
