@@ -2,7 +2,7 @@ use crate::idrange::IdRange;
 use itertools::Itertools;
 use std::fmt::{self, Debug, Display};
 
-use super::fold::fold_products;
+use super::fold::{fold_products, fold_rows, Row};
 use super::nodeset::NodeSetDimensions;
 
 /// A product of IdRanges over multiple dimensions
@@ -252,6 +252,21 @@ where
         Self::from_products(Vec::new())
     }
 
+    /// Returns the folded set of the nodes whose ids have the ranks of
+    /// `rows`, one node per row
+    ///
+    /// `width` is the number of ids of each node. `rows` are sorted and
+    /// their duplicates removed; they must not be empty.
+    pub(crate) fn from_rows(rows: &mut Vec<Row>, width: usize) -> Self {
+        let mut set = IdSet {
+            products: fold_rows(rows, width),
+            folded: true,
+        };
+        set.sort();
+
+        set
+    }
+
     /// Returns the set of the ids of products of ranges
     fn from_products(products: Vec<IdRangeProduct<T>>) -> Self {
         IdSet {
@@ -332,5 +347,34 @@ mod tests {
         ]);
         set.fold();
         assert_eq!(set, idset(&[&[(0, 5), (0, 3)], &[(7, 7), (0, 5)]]));
+    }
+
+    #[test]
+    fn test_from_rows() {
+        let mut rows = vec![
+            [2, 7, 0, 0],
+            [1, 5, 0, 0],
+            [1, 6, 0, 0],
+            [2, 5, 0, 0],
+            [4, 5, 0, 0],
+            [1, 5, 0, 0],
+            [2, 6, 0, 0],
+            [4, 6, 0, 0],
+        ];
+        let mut expected = idset(&[&[(1, 1), (5, 6)], &[(2, 2), (5, 7)]]);
+        expected.products[0].ranges[0] = range(1, 1).union(&range(4, 4));
+        assert_eq!(IdSet::from_rows(&mut rows, 2), expected);
+
+        let mut rows = vec![[3, 1, 9, 0], [3, 2, 9, 0], [4, 1, 9, 0], [4, 2, 9, 0]];
+        assert_eq!(
+            IdSet::from_rows(&mut rows, 3),
+            idset(&[&[(3, 4), (1, 2), (9, 9)]])
+        );
+
+        let mut rows = vec![[3, 1, 9, 2]];
+        assert_eq!(
+            IdSet::<IdRangeList>::from_rows(&mut rows, 4),
+            idset(&[&[(3, 3), (1, 1), (9, 9), (2, 2)]])
+        );
     }
 }

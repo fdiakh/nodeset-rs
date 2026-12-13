@@ -46,6 +46,81 @@ where
     folder.boxes.into_products(width, &folded, &mut products)
 }
 
+/// Number of ranks of a row
+pub(crate) const ROW_WIDTH: usize = 4;
+
+/// Ranks of the ids of a node, from its first id
+///
+/// The ranks which follow those of the ids of the node are 0.
+pub(crate) type Row = [u32; ROW_WIDTH];
+
+/// Folds nodes given by the ranks of their ids into products of ranges which
+/// hold each of them once
+///
+/// The resulting products only depend on the nodes. `width` is the number of
+/// ids of each node, which is at most `ROW_WIDTH`. `rows` are sorted and
+/// their duplicates removed; they must not be empty.
+pub(crate) fn fold_rows<T>(rows: &mut Vec<Row>, width: usize) -> Vec<IdRangeProduct<T>>
+where
+    T: IdRange,
+{
+    if let [row] = rows[..] {
+        let ranges = row[..width].iter().map(|&rank| T::from(rank)).collect();
+        return vec![IdRangeProduct { ranges }];
+    }
+
+    rows.sort_unstable();
+    rows.dedup();
+
+    let mut boxes = Boxes::with_capacity(0);
+    let mut axes: Vec<Axis> = (0..width).map(Axis::new).collect();
+    let mut folded = Vec::new();
+    fold_sorted_rows(&mut boxes, &mut axes, rows, &mut folded);
+
+    boxes.into_products(width, &folded, &mut [])
+}
+
+/// Folds the ranks that rows have on `axes` and appends the numbers of the
+/// resulting boxes to `folded`
+///
+/// `rows` must be sorted without duplicates, have the same ranks before
+/// `axes` and not be empty.
+fn fold_sorted_rows<T>(boxes: &mut Boxes<T>, axes: &mut [Axis], rows: &[Row], folded: &mut Vec<u32>)
+where
+    T: IdRange,
+{
+    let (axis, next_axes) = axes
+        .split_first_mut()
+        .expect("nodes should have an id for each axis");
+    let index = axis.index;
+
+    if next_axes.is_empty() {
+        boxes.begin(NO_BOX);
+        for interval in rows.chunk_by(|row, next| next[index] == end(row[index])) {
+            boxes.push(interval[0][index], end(interval[interval.len() - 1][index]));
+        }
+        folded.push(boxes.number(NO_PRODUCT));
+        return;
+    }
+
+    axis.pieces.clear();
+    for same_rank in rows.chunk_by(|row, next| row[index] == next[index]) {
+        axis.following.clear();
+        fold_sorted_rows(boxes, next_axes, same_rank, &mut axis.following);
+
+        let start = same_rank[0][index];
+        axis.pieces
+            .extend(axis.following.iter().map(|&following| Piece {
+                following,
+                start,
+                end: end(start),
+                source: NO_PRODUCT,
+            }));
+    }
+
+    boxes.group(&mut axis.pieces, folded);
+}
+
 /// Folds the nodes of products of ranges into boxes
 struct Folder<'a, T> {
     /// Products to fold

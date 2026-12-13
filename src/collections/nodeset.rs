@@ -1,3 +1,4 @@
+use super::fold::Row;
 use super::idset::IdRangeProduct;
 use super::parsers::CustomError;
 use super::parsers::Parser;
@@ -531,15 +532,26 @@ pub struct NodeSetBuilder<T = crate::IdRangeList>
 where
     T: IdRange,
 {
-    /// The nodes added so far, except for the ids held in `ranges`
+    /// The nodes added so far, except for those whose ids are in `pending`
     set: NodeSet<T>,
-    /// Builders of the ids to add to one-dimensional ranges of `set`, along
-    /// with their base name
-    ranges: Vec<(NodeSetDimensions, T::Builder)>,
-    /// Position in `ranges` of the builder of each base name
+    /// Ids to add to `set`, along with their base name
+    pending: Vec<(NodeSetDimensions, PendingIds<T>)>,
+    /// Position in `pending` of the ids of each base name
     positions: BTreeMap<NodeSetDimensions, usize>,
-    /// Position in `ranges` of the builder which was used last
+    /// Position in `pending` of the ids which were added last
     last: usize,
+}
+
+/// Ids which are waiting to be added to a set
+#[derive(Debug, Clone)]
+enum PendingIds<T>
+where
+    T: IdRange,
+{
+    /// Ids of nodes which have a single id
+    Range(T::Builder),
+    /// Ranks of the ids of nodes which have several ids, one row per node
+    Rows(Vec<Row>),
 }
 
 impl NodeSetBuilder<crate::IdRangeList> {
@@ -565,7 +577,7 @@ where
     fn from(set: NodeSet<T>) -> Self {
         Self {
             set,
-            ranges: Vec::new(),
+            pending: Vec::new(),
             positions: BTreeMap::new(),
             last: 0,
         }
@@ -604,8 +616,36 @@ where
     where
         D: Dimensions,
     {
+        match self.pending(base, || PendingIds::Range(T::Builder::default())) {
+            PendingIds::Range(builder) => builder,
+            PendingIds::Rows(_) => panic!("Mismatched set kinds"),
+        }
+    }
+
+    /// Adds a node which has the given base name and whose ids have the
+    /// ranks of `row`
+    ///
+    /// The base name must have from 2 to `ROW_WIDTH` dimensions, and the node
+    /// an id for each of them.
+    pub(crate) fn push_row<D>(&mut self, base: &D, row: Row)
+    where
+        D: Dimensions,
+    {
+        match self.pending(base, || PendingIds::Rows(Vec::new())) {
+            PendingIds::Rows(rows) => rows.push(row),
+            PendingIds::Range(_) => panic!("Mismatched set kinds"),
+        }
+    }
+
+    /// Returns the ids which are waiting to be added to the nodes which have
+    /// the given base name, starting from those `new` returns if there are
+    /// none
+    fn pending<D>(&mut self, base: &D, new: impl FnOnce() -> PendingIds<T>) -> &mut PendingIds<T>
+    where
+        D: Dimensions,
+    {
         let same_as_last = self
-            .ranges
+            .pending
             .get(self.last)
             .is_some_and(|(last, _)| last.is_same(base));
 
@@ -615,14 +655,15 @@ where
                 Some(&position) => position,
                 None => {
                     let dimensions = NodeSetDimensions::from(base);
-                    self.positions.insert(dimensions.clone(), self.ranges.len());
-                    self.ranges.push((dimensions, T::Builder::default()));
-                    self.ranges.len() - 1
+                    self.positions
+                        .insert(dimensions.clone(), self.pending.len());
+                    self.pending.push((dimensions, new()));
+                    self.pending.len() - 1
                 }
             };
         }
 
-        &mut self.ranges[self.last].1
+        &mut self.pending[self.last].1
     }
 
     /// Adds a node whose name has no id
@@ -682,15 +723,22 @@ where
 
     /// Returns the set of all the nodes which were added
     pub fn into_nodeset(mut self) -> NodeSet<T> {
-        for (dimname, builder) in self.ranges {
-            match self.set.bases.get_mut(&dimname) {
-                Some(IdSetKind::Single(range)) => range.union_with(&builder.build()),
-                None => {
-                    self.set
-                        .bases
-                        .insert(dimname, IdSetKind::Single(builder.build()));
+        for (dimname, ids) in self.pending {
+            let ids = match ids {
+                PendingIds::Range(builder) => IdSetKind::Single(builder.build()),
+                PendingIds::Rows(mut rows) => {
+                    let width = dimname.dimnames.len() - usize::from(dimname.has_suffix);
+                    IdSetKind::Multiple(IdSet::from_rows(&mut rows, width))
                 }
-                Some(_) => {
+            };
+
+            match (self.set.bases.get_mut(&dimname), ids) {
+                (None, ids) => {
+                    self.set.bases.insert(dimname, ids);
+                }
+                (Some(IdSetKind::Single(range)), IdSetKind::Single(ids)) => range.union_with(&ids),
+                (Some(IdSetKind::Multiple(set)), IdSetKind::Multiple(ids)) => set.extend(&ids),
+                _ => {
                     panic!("Mismatched set kinds");
                 }
             }
@@ -996,6 +1044,12 @@ mod tests {
         test_nodeset_multiple_bases,
         test_nodeset_unsorted,
         test_nodeset_sorted,
+        test_nodeset_names_with_several_ids,
+        test_nodeset_names_with_many_ids,
+        test_nodeset_names_and_ranges,
+        test_nodeset_repeated_names,
+        test_nodeset_operations_on_names,
+        test_nodeset_builder_names_with_several_ids,
     );
 
     fn parse_to_fold<T: IdRange>(ns: &str) -> Result<String, NodeSetParseError> {
@@ -1008,6 +1062,108 @@ mod tests {
             r.sort();
             r
         })
+    }
+
+    /// Returns the folded form of an expression and its number of nodes
+    fn folded<T: IdRange>(expression: &str) -> (String, usize) {
+        let nodes: NodeSet<T> = expression.parse().expect("the expression should be valid");
+
+        (nodes.to_string(), nodes.len())
+    }
+
+    fn test_nodeset_names_with_several_ids<T: IdRange>() {
+        assert_eq!(
+            folded::<T>("r1c2,r2c1,r1c1,r2c2"),
+            ("r[1-2]c[1-2]".to_string(), 4)
+        );
+        assert_eq!(
+            folded::<T>("r1c1n01-ib r1c1n02-ib r1c2n01-ib"),
+            ("r1c1n[01-02]-ib,r1c2n01-ib".to_string(), 3)
+        );
+        assert_eq!(
+            folded::<T>("r1c01,r1c1,r2c1"),
+            ("r1c[1,01],r2c1".to_string(), 3)
+        );
+        assert_eq!(
+            folded::<T>("r2c2,r1c1,r2c1,node3,node1,r1c2,node2"),
+            ("node[1-3],r[1-2]c[1-2]".to_string(), 7)
+        );
+    }
+
+    fn test_nodeset_names_with_many_ids<T: IdRange>() {
+        assert_eq!(
+            folded::<T>("a1b1c1d1e2,a1b1c1d1e1,a1b1c1d1e3"),
+            ("a1b1c1d1e[1-3]".to_string(), 3)
+        );
+        assert_eq!(
+            folded::<T>("a1b1c1d1e1f1,a1b1c1d1e1f2"),
+            ("a1b1c1d1e1f[1-2]".to_string(), 2)
+        );
+    }
+
+    fn test_nodeset_names_and_ranges<T: IdRange>() {
+        assert_eq!(
+            folded::<T>("r1c1,r[1-2]c2,r2c1"),
+            ("r[1-2]c[1-2]".to_string(), 4)
+        );
+        assert_eq!(
+            folded::<T>("r[1-2]c[1-2],r3c1,r3c2"),
+            ("r[1-3]c[1-2]".to_string(), 6)
+        );
+    }
+
+    fn test_nodeset_repeated_names<T: IdRange>() {
+        assert_eq!(
+            folded::<T>("r1c1,r1c1,r1c2,r1c1"),
+            ("r1c[1-2]".to_string(), 2)
+        );
+    }
+
+    fn test_nodeset_operations_on_names<T: IdRange>() {
+        assert_eq!(
+            folded::<T>("r1c1,r1c2,r2c1,r2c2!(r1c2,r2c2)"),
+            ("r[1-2]c1".to_string(), 2)
+        );
+        assert_eq!(
+            folded::<T>("r1c1,r1c2,r2c1&(r1c1,r2c1,r3c1)"),
+            ("r[1-2]c1".to_string(), 2)
+        );
+        assert_eq!(
+            folded::<T>("r1c1,r1c2^(r1c2,r1c3)"),
+            ("r1c[1,3]".to_string(), 2)
+        );
+
+        let names: NodeSet<T> = "r1c1,r1c2,r2c1,r2c2"
+            .parse()
+            .expect("the expression should be valid");
+        let others: NodeSet<T> = "r2c2,r3c2,r1c2"
+            .parse()
+            .expect("the expression should be valid");
+        assert_eq!(names.union(&others).to_string(), "r[1-2]c[1-2],r3c2");
+        assert_eq!(names.intersection(&others).to_string(), "r[1-2]c2");
+        assert_eq!(names.difference(&others).to_string(), "r[1-2]c1");
+        assert_eq!(
+            names.symmetric_difference(&others).to_string(),
+            "r[1-2]c1,r3c2"
+        );
+    }
+
+    fn test_nodeset_builder_names_with_several_ids<T: IdRange>() {
+        let mut builder = NodeSetBuilder::<T>::default();
+        for name in ["r1c1", "r2c2", "r1c2", "r1c1"] {
+            builder.push(name).expect("the name should be valid");
+        }
+        let nodes = builder.into_nodeset();
+        assert_eq!(nodes.to_string(), "r1c[1-2],r2c2");
+        assert_eq!(nodes.len(), 3);
+
+        let mut builder = nodes.into_builder();
+        builder.push("r2c1").expect("the name should be valid");
+        builder.push("r3c[1-2]").expect("the names should be valid");
+        assert!(builder.push("r4c1,r4c[").is_err());
+        let nodes = builder.into_nodeset();
+        assert_eq!(nodes.to_string(), "r[1-3]c[1-2]");
+        assert_eq!(nodes.len(), 6);
     }
 
     fn test_nodeset_empty<T: IdRange>() {
