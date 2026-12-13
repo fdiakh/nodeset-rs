@@ -1,7 +1,5 @@
-use auto_enums::auto_enum;
 use clap::{Parser, Subcommand};
 use eyre::{Context, Result};
-use itertools::Itertools;
 use nodeset::{NodeSet, Resolver};
 use std::io;
 use std::io::BufWriter;
@@ -128,7 +126,14 @@ fn run() -> Result<()> {
     Ok(())
 }
 
-#[auto_enum]
+/// Prints the groups of all sources, or of `default_source` otherwise
+///
+/// With `filter`, only the groups which have nodes in it are printed. Members
+/// are restricted to these nodes when they are displayed.
+///
+/// A source which cannot list its groups and a group which cannot be
+/// resolved are reported on standard error. The other groups are printed and
+/// an error is returned.
 fn group_cmd(
     all: bool,
     default_source: Option<String>,
@@ -136,61 +141,82 @@ fn group_cmd(
     filter: Option<NodeSet>,
 ) -> Result<()> {
     let resolver = Resolver::get_global();
-
-    let all_groups;
-    let groups;
-
-    #[auto_enum(Iterator)]
-    let iter = if all {
-        all_groups = resolver
-            .list_all_groups()
-            .collect::<Result<Vec<_>, _>>()
-            .context("failed to list groups")?;
-        all_groups.iter().flat_map(|(source, groups)| {
-            let source = if *source == resolver.default_source() {
-                None
-            } else {
-                Some(*source)
-            };
-
-            groups.iter().map(move |group| (source, group))
-        })
+    let sources: Vec<Option<&str>> = if all {
+        resolver
+            .sources()
+            .map(|source| Some(source.as_str()).filter(|name| *name != resolver.default_source()))
+            .collect()
     } else {
-        groups = resolver
-            .list_groups(default_source.as_deref())
-            .context("failed to list groups")?;
-        groups
-            .iter()
-            .map(|group| (default_source.as_deref(), group))
+        vec![default_source.as_deref()]
     };
 
-    let s = iter
-        .filter_map(|(source, group)| {
-            let mut members = resolver.resolve(source, &group).ok()?;
+    let mut lines = Vec::new();
+    let mut failed = false;
+    for source in sources {
+        let groups = match resolver.list_groups(source) {
+            Ok(groups) => groups,
+            Err(error) => {
+                let source = source.unwrap_or(resolver.default_source());
+                report(
+                    eyre::Report::new(error)
+                        .wrap_err(format!("failed to list the groups of source '{source}'")),
+                );
+                failed = true;
+                continue;
+            }
+        };
 
+        for group in &groups {
+            let name = match source {
+                Some(source) => format!("@{source}:{group}"),
+                None => format!("@{group}"),
+            };
+            if !display_members && filter.is_none() {
+                lines.push(name);
+                continue;
+            }
+
+            let mut members = match resolver.resolve(source, &group) {
+                Ok(members) => members,
+                Err(error) => {
+                    report(
+                        eyre::Report::new(error)
+                            .wrap_err(format!("failed to resolve group '{name}'")),
+                    );
+                    failed = true;
+                    continue;
+                }
+            };
             if let Some(filter) = &filter {
                 members = members.intersection(filter);
                 if members.is_empty() {
-                    return None;
+                    continue;
                 }
             }
 
-            let display_source = match &source {
-                Some(s) => format!("{}:", s),
-                None => "".to_string(),
-            };
             if display_members {
-                Some(format!("@{}{} {}", display_source, group, members))
+                lines.push(format!("{name} {members}"));
             } else {
-                Some(format!("@{}{}", display_source, group))
+                lines.push(name);
             }
-        })
-        .sorted()
-        .join("\n");
+        }
+    }
 
-    writeln!(io::stdout(), "{}", s)?;
+    lines.sort();
+    if !lines.is_empty() {
+        writeln!(io::stdout(), "{}", lines.join("\n"))?;
+    }
 
+    if failed {
+        eyre::bail!("some groups could not be listed");
+    }
     Ok(())
+}
+
+/// Writes an error and its causes on standard error, on one line
+fn report(error: eyre::Report) {
+    // Nothing can be done if standard error cannot be written either.
+    let _ = writeln!(io::stderr(), "ns: {error:#}");
 }
 
 /// Returns whether an error comes from writing to an output which its reader
