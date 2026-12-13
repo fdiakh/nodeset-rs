@@ -199,7 +199,6 @@ where
         match (ns, no) {
             (Some(mut ns), Some(no)) => {
                 ns.extend(&no);
-                ns.fold();
                 Some(ns)
             }
             (None, Some(no)) => Some(no),
