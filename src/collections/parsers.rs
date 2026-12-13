@@ -113,7 +113,7 @@ impl<'a> Parser<'a> {
 
         loop {
             if let (Some(union), Some(',' | ' ')) = (&mut union, op) {
-                if let Some(after_name) = Self::add_plain_name(rest, union) {
+                if let Some(after_name) = Self::add_plain_name(rest, union, false) {
                     (rest, op) = opt(Self::op).parse(after_name)?;
                     continue;
                 }
@@ -259,8 +259,13 @@ impl<'a> Parser<'a> {
     /// name has no bracket and from 1 to `ROW_WIDTH` ids such as `node12-ib`
     /// or `r1c2n3`
     ///
-    /// Returns what follows the name, or `None` if no node was added.
-    fn add_plain_name<'i, T>(i: &'i str, builder: &mut NodeSetBuilder<T>) -> Option<&'i str>
+    /// With `whole`, the name must also be all of `i`. Returns what follows
+    /// the name, or `None` if no node was added.
+    pub(crate) fn add_plain_name<'i, T>(
+        i: &'i str,
+        builder: &mut NodeSetBuilder<T>,
+        whole: bool,
+    ) -> Option<&'i str>
     where
         T: IdRange,
     {
@@ -293,7 +298,7 @@ impl<'a> Parser<'a> {
             suffix,
         };
         match len {
-            _ if rest.starts_with('[') => return None,
+            _ if rest.starts_with('[') || (whole && !rest.is_empty()) => return None,
             0 => return None,
             1 => builder.range_builder(&base).push(ranks[0]),
             _ => builder.push_row(&base, ranks),
