@@ -8,16 +8,13 @@ use super::products::Products;
 
 /// A product of IdRanges over multiple dimensions
 #[derive(Debug, Clone, Eq, PartialEq, Default)]
-pub struct IdRangeProduct<T> {
-    pub(crate) ranges: Vec<T>,
+pub struct IdRangeProduct {
+    pub(crate) ranges: Vec<IdRange>,
 }
 
-impl<'a, T> IdRangeProduct<T>
-where
-    T: IdRange,
-{
-    fn intersection(&'a self, other: &'a Self) -> Option<IdRangeProduct<T>> {
-        let mut ranges = Vec::<T>::new();
+impl<'a> IdRangeProduct {
+    fn intersection(&'a self, other: &'a Self) -> Option<IdRangeProduct> {
+        let mut ranges = Vec::new();
 
         for (sidr, oidr) in self.ranges.iter().zip(other.ranges.iter()) {
             let rng = sidr.intersection(oidr);
@@ -30,7 +27,7 @@ where
         Some(IdRangeProduct { ranges })
     }
 
-    fn difference(&'a self, other: &'a Self) -> Vec<IdRangeProduct<T>> {
+    fn difference(&'a self, other: &'a Self) -> Vec<IdRangeProduct> {
         let mut products = vec![];
 
         let mut next_ranges = self.ranges.clone();
@@ -58,10 +55,7 @@ where
     }
 }
 
-impl<T> Display for IdRangeProduct<T>
-where
-    T: Display,
-{
+impl Display for IdRangeProduct {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         f.write_str(&self.ranges.iter().join(""))
     }
@@ -71,33 +65,24 @@ where
 ///
 /// Represented internally as a list of products of ranges of ids
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct IdSet<T> {
+pub(crate) struct IdSet {
     /// Products of ranges which hold the ids of the set
-    products: Products<T>,
+    products: Products,
 }
 
-impl<T> Default for IdSet<T>
-where
-    T: IdRange,
-{
+impl Default for IdSet {
     fn default() -> Self {
         Self::new()
     }
 }
 
-impl<T> Display for IdSet<T>
-where
-    T: Display,
-{
+impl Display for IdSet {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         f.write_str(&self.products.as_slice().iter().join(","))
     }
 }
 
-impl<T> IdSet<T>
-where
-    T: IdRange,
-{
+impl IdSet {
     pub(crate) fn fmt_dims(&self, f: &mut fmt::Formatter, dims: &NodeSetDimensions) -> fmt::Result {
         let mut first = true;
         for p in self.products() {
@@ -112,12 +97,12 @@ where
     }
 
     /// Returns the products of ranges which hold the ids of the set
-    pub(crate) fn products(&self) -> &[IdRangeProduct<T>] {
+    pub(crate) fn products(&self) -> &[IdRangeProduct] {
         self.products.as_slice()
     }
 
     /// Adds the ids of a product of ranges
-    pub(crate) fn push(&mut self, product: IdRangeProduct<T>) {
+    pub(crate) fn push(&mut self, product: IdRangeProduct) {
         self.products.push(product);
     }
 
@@ -141,7 +126,7 @@ where
     }
 
     pub fn difference(&self, other: &Self) -> Option<Self> {
-        let mut products = Vec::<IdRangeProduct<T>>::new();
+        let mut products = Vec::<IdRangeProduct>::new();
         for sidpr in self.products() {
             let mut nidpr = vec![sidpr.clone()];
             for oidpr in other.products() {
@@ -157,7 +142,7 @@ where
     }
 
     pub fn intersection(&self, other: &Self) -> Option<Self> {
-        let mut products = Vec::<IdRangeProduct<T>>::new();
+        let mut products = Vec::<IdRangeProduct>::new();
         for (sidpr, oidpr) in self.products().iter().cartesian_product(other.products()) {
             if let Some(idpr) = sidpr.intersection(oidpr) {
                 products.push(idpr)
@@ -211,7 +196,7 @@ where
     }
 
     /// Returns the set of the ids of products of ranges
-    fn from_products(products: Vec<IdRangeProduct<T>>) -> Self {
+    fn from_products(products: Vec<IdRangeProduct>) -> Self {
         IdSet {
             products: Products::from_unfolded(products),
         }
@@ -222,18 +207,18 @@ where
 mod tests {
 
     use super::*;
-    use crate::idrange::{IdRangeBuilder, IdRangeIntervals};
+    use crate::idrange::{IdRange, IdRangeBuilder};
 
     /// Returns the range of ids from `start` to `end`
-    fn range(start: u32, end: u32) -> IdRangeIntervals {
-        let mut builder = <IdRangeIntervals as IdRange>::Builder::default();
+    fn range(start: u32, end: u32) -> IdRange {
+        let mut builder = IdRangeBuilder::default();
         builder.push_range(start, end);
 
         builder.build()
     }
 
     /// Returns products given by the bounds of their ranges
-    fn products(products: &[&[(u32, u32)]]) -> Vec<IdRangeProduct<IdRangeIntervals>> {
+    fn products(products: &[&[(u32, u32)]]) -> Vec<IdRangeProduct> {
         products
             .iter()
             .map(|ranges| IdRangeProduct {
@@ -246,7 +231,7 @@ mod tests {
     }
 
     /// Returns a set made of products given by the bounds of their ranges
-    fn idset(bounds: &[&[(u32, u32)]]) -> IdSet<IdRangeIntervals> {
+    fn idset(bounds: &[&[(u32, u32)]]) -> IdSet {
         IdSet::from_products(products(bounds))
     }
 
@@ -316,7 +301,7 @@ mod tests {
 
         let mut rows = vec![[3, 1, 9, 2]];
         assert_eq!(
-            IdSet::<IdRangeIntervals>::from_rows(&mut rows, 4),
+            IdSet::from_rows(&mut rows, 4),
             idset(&[&[(3, 3), (1, 1), (9, 9), (2, 2)]])
         );
     }

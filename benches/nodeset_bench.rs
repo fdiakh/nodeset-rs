@@ -2,7 +2,7 @@ use criterion::{
     criterion_group, criterion_main, measurement::Measurement, BenchmarkGroup, BenchmarkId,
     Criterion,
 };
-use nodeset::{IdRangeIntervals, NodeSet};
+use nodeset::NodeSet;
 use std::hint::black_box;
 use std::time::Duration;
 
@@ -109,208 +109,177 @@ fn shuffled<T>(mut items: Vec<T>) -> Vec<T> {
     items
 }
 
-/// Defines a module holding the benchmarks of a range implementation
-macro_rules! range_benches {
-    ($module:ident, $range:ty) => {
-        mod $module {
-            use super::*;
+/// A set operation between two nodesets
+type Operation = fn(&NodeSet, &NodeSet) -> NodeSet;
 
-            type Set = NodeSet<$range>;
-
-            const IMPLEMENTATION: &str = stringify!($module);
-
-            fn parse_set(expression: &str) -> Set {
-                expression
-                    .parse()
-                    .expect("benchmark inputs should be valid nodesets")
-            }
-
-            fn bench_parse(c: &mut Criterion) {
-                let mut group = c.benchmark_group("parse");
-                set_group_parameters(&mut group);
-
-                let inputs = expressions()
-                    .into_iter()
-                    .chain(name_lists())
-                    .chain(overlapping_products());
-                for (name, input) in inputs {
-                    group.bench_with_input(
-                        BenchmarkId::new(IMPLEMENTATION, name),
-                        &input,
-                        |b, s| b.iter(|| black_box(parse_set(s))),
-                    );
-                }
-
-                group.finish();
-            }
-
-            fn bench_display(c: &mut Criterion) {
-                let mut group = c.benchmark_group("display");
-                set_group_parameters(&mut group);
-
-                for (name, input) in expressions() {
-                    let ns = parse_set(&input);
-                    group.bench_with_input(BenchmarkId::new(IMPLEMENTATION, name), &ns, |b, ns| {
-                        b.iter(|| black_box(ns.to_string()))
-                    });
-                }
-
-                group.finish();
-            }
-
-            fn bench_operations(c: &mut Criterion) {
-                let mut group = c.benchmark_group("operations");
-                set_group_parameters(&mut group);
-
-                for (name, a, b) in operands() {
-                    let (ns_a, ns_b) = (parse_set(a), parse_set(b));
-                    let operations: [(&str, fn(&Set, &Set) -> Set); 4] = [
-                        ("union", Set::union),
-                        ("intersection", Set::intersection),
-                        ("difference", Set::difference),
-                        ("symmetric_difference", Set::symmetric_difference),
-                    ];
-
-                    for (operation, apply) in operations {
-                        group.bench_function(
-                            BenchmarkId::new(format!("{IMPLEMENTATION}/{operation}"), name),
-                            |b| b.iter(|| black_box(apply(&ns_a, &ns_b))),
-                        );
-                    }
-                }
-
-                group.finish();
-            }
-
-            fn bench_iter(c: &mut Criterion) {
-                let mut group = c.benchmark_group("iter");
-                set_group_parameters(&mut group);
-
-                for (name, input) in expressions() {
-                    let ns = parse_set(&input);
-                    group.bench_with_input(
-                        BenchmarkId::new(format!("{IMPLEMENTATION}/collect"), name),
-                        &ns,
-                        |b, ns| b.iter(|| black_box(ns.iter().collect::<Vec<_>>())),
-                    );
-                    group.bench_with_input(
-                        BenchmarkId::new(format!("{IMPLEMENTATION}/visit"), name),
-                        &ns,
-                        |b, ns| {
-                            b.iter(|| black_box(ns.iter().map(|node| node.len()).sum::<usize>()))
-                        },
-                    );
-                    group.bench_with_input(
-                        BenchmarkId::new(format!("{IMPLEMENTATION}/bytes"), name),
-                        &ns,
-                        |b, ns| {
-                            b.iter(|| {
-                                let mut nodes = ns.iter();
-                                let mut len = 0;
-                                while let Some(node) = nodes.next_bytes() {
-                                    len += node.len();
-                                }
-                                black_box(len)
-                            })
-                        },
-                    );
-                }
-
-                group.finish();
-            }
-
-            fn bench_count(c: &mut Criterion) {
-                let mut group = c.benchmark_group("count");
-                set_group_parameters(&mut group);
-
-                for (name, input) in expressions() {
-                    let ns = parse_set(&input);
-                    group.bench_with_input(BenchmarkId::new(IMPLEMENTATION, name), &ns, |b, ns| {
-                        b.iter(|| black_box(ns.len()))
-                    });
-                }
-
-                group.finish();
-            }
-
-            /// Nodes are added in random order to a set which is folded each
-            /// time a batch of them has been added
-            fn bench_arrivals(c: &mut Criterion) {
-                let mut group = c.benchmark_group("arrivals");
-                set_group_parameters(&mut group);
-
-                let arrivals = [
-                    (
-                        "5K nodes, 50 folds",
-                        shuffled((0..5000).map(|i| format!("node{i}")).collect()),
-                    ),
-                    (
-                        "5K nodes, 50 folds (2d)",
-                        shuffled(
-                            (0..5000)
-                                .map(|i| format!("rack{}node{}", i / 50, i % 50))
-                                .collect(),
-                        ),
-                    ),
-                ];
-
-                for (name, names) in &arrivals {
-                    group.bench_function(
-                        BenchmarkId::new(format!("{IMPLEMENTATION}/insert"), name),
-                        |b| {
-                            b.iter(|| {
-                                let mut done = Set::default();
-                                let mut folded = 0;
-                                for batch in names.chunks(100) {
-                                    for node in batch {
-                                        done.insert(node)
-                                            .expect("benchmark inputs should be valid nodesets");
-                                    }
-                                    folded += done.to_string().len();
-                                }
-                                black_box(folded)
-                            })
-                        },
-                    );
-
-                    group.bench_function(
-                        BenchmarkId::new(format!("{IMPLEMENTATION}/builder"), name),
-                        |b| {
-                            b.iter(|| {
-                                let mut done = Set::default();
-                                let mut folded = 0;
-                                for batch in names.chunks(100) {
-                                    let mut builder = done.into_builder();
-                                    for node in batch {
-                                        builder
-                                            .push(node)
-                                            .expect("benchmark inputs should be valid nodesets");
-                                    }
-                                    done = builder.into_nodeset();
-                                    folded += done.to_string().len();
-                                }
-                                black_box(folded)
-                            })
-                        },
-                    );
-                }
-
-                group.finish();
-            }
-
-            pub fn bench_all(c: &mut Criterion) {
-                bench_parse(c);
-                bench_display(c);
-                bench_operations(c);
-                bench_iter(c);
-                bench_count(c);
-                bench_arrivals(c);
-            }
-        }
-    };
+/// Parses a benchmark input
+fn parse_set(expression: &str) -> NodeSet {
+    expression
+        .parse()
+        .expect("benchmark inputs should be valid nodesets")
 }
 
-range_benches!(intervals, IdRangeIntervals);
+fn bench_parse(c: &mut Criterion) {
+    let mut group = c.benchmark_group("parse");
+    set_group_parameters(&mut group);
 
-criterion_group!(benches, intervals::bench_all);
+    let inputs = expressions()
+        .into_iter()
+        .chain(name_lists())
+        .chain(overlapping_products());
+    for (name, input) in inputs {
+        group.bench_with_input(BenchmarkId::from_parameter(name), &input, |b, s| {
+            b.iter(|| black_box(parse_set(s)))
+        });
+    }
+
+    group.finish();
+}
+
+fn bench_display(c: &mut Criterion) {
+    let mut group = c.benchmark_group("display");
+    set_group_parameters(&mut group);
+
+    for (name, input) in expressions() {
+        let ns = parse_set(&input);
+        group.bench_with_input(BenchmarkId::from_parameter(name), &ns, |b, ns| {
+            b.iter(|| black_box(ns.to_string()))
+        });
+    }
+
+    group.finish();
+}
+
+fn bench_operations(c: &mut Criterion) {
+    let mut group = c.benchmark_group("operations");
+    set_group_parameters(&mut group);
+
+    for (name, a, b) in operands() {
+        let (ns_a, ns_b) = (parse_set(a), parse_set(b));
+        let operations: [(&str, Operation); 4] = [
+            ("union", NodeSet::union),
+            ("intersection", NodeSet::intersection),
+            ("difference", NodeSet::difference),
+            ("symmetric_difference", NodeSet::symmetric_difference),
+        ];
+
+        for (operation, apply) in operations {
+            group.bench_function(BenchmarkId::new(operation, name), |b| {
+                b.iter(|| black_box(apply(&ns_a, &ns_b)))
+            });
+        }
+    }
+
+    group.finish();
+}
+
+fn bench_iter(c: &mut Criterion) {
+    let mut group = c.benchmark_group("iter");
+    set_group_parameters(&mut group);
+
+    for (name, input) in expressions() {
+        let ns = parse_set(&input);
+        group.bench_with_input(BenchmarkId::new("collect", name), &ns, |b, ns| {
+            b.iter(|| black_box(ns.iter().collect::<Vec<_>>()))
+        });
+        group.bench_with_input(BenchmarkId::new("visit", name), &ns, |b, ns| {
+            b.iter(|| black_box(ns.iter().map(|node| node.len()).sum::<usize>()))
+        });
+        group.bench_with_input(BenchmarkId::new("bytes", name), &ns, |b, ns| {
+            b.iter(|| {
+                let mut nodes = ns.iter();
+                let mut len = 0;
+                while let Some(node) = nodes.next_bytes() {
+                    len += node.len();
+                }
+                black_box(len)
+            })
+        });
+    }
+
+    group.finish();
+}
+
+fn bench_count(c: &mut Criterion) {
+    let mut group = c.benchmark_group("count");
+    set_group_parameters(&mut group);
+
+    for (name, input) in expressions() {
+        let ns = parse_set(&input);
+        group.bench_with_input(BenchmarkId::from_parameter(name), &ns, |b, ns| {
+            b.iter(|| black_box(ns.len()))
+        });
+    }
+
+    group.finish();
+}
+
+/// Nodes are added in random order to a set which is folded each
+/// time a batch of them has been added
+fn bench_arrivals(c: &mut Criterion) {
+    let mut group = c.benchmark_group("arrivals");
+    set_group_parameters(&mut group);
+
+    let arrivals = [
+        (
+            "5K nodes, 50 folds",
+            shuffled((0..5000).map(|i| format!("node{i}")).collect()),
+        ),
+        (
+            "5K nodes, 50 folds (2d)",
+            shuffled(
+                (0..5000)
+                    .map(|i| format!("rack{}node{}", i / 50, i % 50))
+                    .collect(),
+            ),
+        ),
+    ];
+
+    for (name, names) in &arrivals {
+        group.bench_function(BenchmarkId::new("insert", name), |b| {
+            b.iter(|| {
+                let mut done = NodeSet::default();
+                let mut folded = 0;
+                for batch in names.chunks(100) {
+                    for node in batch {
+                        done.insert(node)
+                            .expect("benchmark inputs should be valid nodesets");
+                    }
+                    folded += done.to_string().len();
+                }
+                black_box(folded)
+            })
+        });
+
+        group.bench_function(BenchmarkId::new("builder", name), |b| {
+            b.iter(|| {
+                let mut done = NodeSet::default();
+                let mut folded = 0;
+                for batch in names.chunks(100) {
+                    let mut builder = done.into_builder();
+                    for node in batch {
+                        builder
+                            .push(node)
+                            .expect("benchmark inputs should be valid nodesets");
+                    }
+                    done = builder.into_nodeset();
+                    folded += done.to_string().len();
+                }
+                black_box(folded)
+            })
+        });
+    }
+
+    group.finish();
+}
+
+criterion_group!(
+    benches,
+    bench_parse,
+    bench_display,
+    bench_operations,
+    bench_iter,
+    bench_count,
+    bench_arrivals
+);
 criterion_main!(benches);

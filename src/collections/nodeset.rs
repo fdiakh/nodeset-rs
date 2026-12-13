@@ -6,6 +6,7 @@ use super::parsers::MAX_NESTING;
 use crate::idrange::CachedTranslation;
 use crate::idrange::IdRange;
 use crate::idrange::IdRangeBuilder;
+use crate::idrange::IdRangeIter;
 use crate::idrange::RangeStepError;
 use crate::IdSet;
 use crate::Resolver;
@@ -17,55 +18,35 @@ use std::fmt;
 /// An unordered collection of nodes indexed in one or more dimensions.
 ///
 /// The ids of nodes are stored as intervals of contiguous ids.
-#[derive(Debug, Clone, Eq, PartialEq)]
-pub struct NodeSet<T = crate::IdRangeIntervals> {
-    pub(crate) bases: BTreeMap<NodeSetDimensions, IdSetKind<T>>,
+#[derive(Debug, Clone, Default, Eq, PartialEq)]
+pub struct NodeSet {
+    pub(crate) bases: BTreeMap<NodeSetDimensions, IdSetKind>,
 }
 
 #[derive(Debug, Clone, Eq, PartialEq)]
-pub(crate) enum IdSetKind<T> {
+pub(crate) enum IdSetKind {
     None,
-    Single(T),
-    Multiple(IdSet<T>),
-}
-
-impl NodeSet<crate::IdRangeIntervals> {
-    pub fn new() -> Self {
-        Self::default()
-    }
-}
-
-impl<T> Default for NodeSet<T> {
-    fn default() -> Self {
-        Self {
-            bases: BTreeMap::new(),
-        }
-    }
+    Single(IdRange),
+    Multiple(IdSet),
 }
 
 #[derive(Debug, Clone)]
 /// An iterator over nodes in a `NodeSet`
 ///
 /// This iterator is created by the `iter` method on `NodeSet`.
-pub struct NodeSetIter<'a, T>
-where
-    T: IdRange,
-{
+pub struct NodeSetIter<'a> {
     /// Remaining base names of the set
-    dim_iter: std::collections::btree_map::Iter<'a, NodeSetDimensions, IdSetKind<T>>,
+    dim_iter: std::collections::btree_map::Iter<'a, NodeSetDimensions, IdSetKind>,
     /// Base name which `products` belong to
     dims: Option<&'a NodeSetDimensions>,
     /// Remaining products of ranges of `dims`
-    products: std::slice::Iter<'a, IdRangeProduct<T>>,
+    products: std::slice::Iter<'a, IdRangeProduct>,
     /// Names of the nodes of the product which is being iterated
-    names: Option<ProductNames<'a, T>>,
+    names: Option<ProductNames<'a>>,
 }
 
-impl<'a, T> NodeSetIter<'a, T>
-where
-    T: IdRange,
-{
-    fn new(dims: &'a BTreeMap<NodeSetDimensions, IdSetKind<T>>) -> Self {
+impl<'a> NodeSetIter<'a> {
+    fn new(dims: &'a BTreeMap<NodeSetDimensions, IdSetKind>) -> Self {
         Self {
             dim_iter: dims.iter(),
             dims: None,
@@ -111,10 +92,7 @@ where
     }
 }
 
-impl<T> Iterator for NodeSetIter<'_, T>
-where
-    T: IdRange,
-{
+impl Iterator for NodeSetIter<'_> {
     type Item = String;
 
     fn next(&mut self) -> Option<Self::Item> {
@@ -128,16 +106,13 @@ where
 /// The name of the current node is kept in a buffer in which only the digits
 /// that differ from the previous node are updated.
 #[derive(Debug, Clone)]
-struct ProductNames<'a, T>
-where
-    T: IdRange,
-{
+struct ProductNames<'a> {
     /// Base name of the nodes
     dims: &'a NodeSetDimensions,
     /// Ranges of ids of each axis
-    ranges: &'a [T],
+    ranges: &'a [IdRange],
     /// Position in the range of each axis
-    iters: Vec<T::Iter<'a>>,
+    iters: Vec<IdRangeIter<'a>>,
     /// Current id of each axis
     ids: Vec<CachedTranslation>,
     /// Offset of the digits of each id in `name`
@@ -148,12 +123,9 @@ where
     started: bool,
 }
 
-impl<'a, T> ProductNames<'a, T>
-where
-    T: IdRange,
-{
+impl<'a> ProductNames<'a> {
     /// Returns a generator positioned before the first node of the product
-    fn new(dims: &'a NodeSetDimensions, ranges: &'a [T]) -> Self {
+    fn new(dims: &'a NodeSetDimensions, ranges: &'a [IdRange]) -> Self {
         Self {
             dims,
             ranges,
@@ -257,10 +229,12 @@ where
     }
 }
 
-impl<T> NodeSet<T>
-where
-    T: IdRange,
-{
+impl NodeSet {
+    /// Returns an empty set
+    pub fn new() -> Self {
+        Self::default()
+    }
+
     /// Returns the number of elements in the set
     pub fn len(&self) -> usize {
         self.bases
@@ -279,7 +253,7 @@ where
     }
 
     /// Returns an iterator over all elements of the set
-    pub fn iter(&self) -> NodeSetIter<'_, T> {
+    pub fn iter(&self) -> NodeSetIter<'_> {
         NodeSetIter::new(&self.bases)
     }
 
@@ -311,7 +285,7 @@ where
 
     /// Returns a builder which holds the nodes of the set, to add many nodes
     /// to it
-    pub fn into_builder(self) -> NodeSetBuilder<T> {
+    pub fn into_builder(self) -> NodeSetBuilder {
         NodeSetBuilder::from(self)
     }
 
@@ -337,7 +311,7 @@ where
 
     /// Returns a new set containing elements found in `self` and `other`
     pub fn union(&self, other: &Self) -> Self {
-        let mut dimnames = BTreeMap::<NodeSetDimensions, IdSetKind<T>>::new();
+        let mut dimnames = BTreeMap::<NodeSetDimensions, IdSetKind>::new();
         for (dimname, set) in self.bases.iter() {
             let merged = match (set, other.bases.get(dimname)) {
                 (_, None) | (IdSetKind::None, Some(IdSetKind::None)) => set.clone(),
@@ -366,7 +340,7 @@ where
 
     /// Returns a new set containing elements found in `self` but not in `other`
     pub fn difference(&self, other: &Self) -> Self {
-        let mut dimnames = BTreeMap::<NodeSetDimensions, IdSetKind<T>>::new();
+        let mut dimnames = BTreeMap::<NodeSetDimensions, IdSetKind>::new();
         for (dimname, set) in self.bases.iter() {
             if let Some(oset) = other.bases.get(dimname) {
                 match (set, oset) {
@@ -396,7 +370,7 @@ where
 
     /// Returns a new set containing elements that are in both `self` and `other`
     pub fn intersection(&self, other: &Self) -> Self {
-        let mut dimnames = BTreeMap::<NodeSetDimensions, IdSetKind<T>>::new();
+        let mut dimnames = BTreeMap::<NodeSetDimensions, IdSetKind>::new();
         for (dimname, set) in self.bases.iter() {
             if let Some(oset) = other.bases.get(dimname) {
                 match (set, oset) {
@@ -427,7 +401,7 @@ where
 
     /// Returns a new set containing the elements found in either `self` or `other` but not in both
     pub fn symmetric_difference(&self, other: &Self) -> Self {
-        let mut dimnames = BTreeMap::<NodeSetDimensions, IdSetKind<T>>::new();
+        let mut dimnames = BTreeMap::<NodeSetDimensions, IdSetKind>::new();
         for (dimname, set) in self.bases.iter() {
             if let Some(oset) = other.bases.get(dimname) {
                 match (set, oset) {
@@ -460,7 +434,7 @@ where
     }
 
     /// Create a NodeSet from a mapping of NodeSetDimensions to IdSets
-    fn from_dims(dimnames: BTreeMap<NodeSetDimensions, IdSetKind<T>>) -> Self {
+    fn from_dims(dimnames: BTreeMap<NodeSetDimensions, IdSetKind>) -> Self {
         let mut res = NodeSet { bases: dimnames };
         res.fold();
 
@@ -494,14 +468,11 @@ where
 /// }
 /// ```
 #[derive(Debug, Clone)]
-pub struct NodeSetBuilder<T = crate::IdRangeIntervals>
-where
-    T: IdRange,
-{
+pub struct NodeSetBuilder {
     /// The nodes added so far, except for those whose ids are in `pending`
-    set: NodeSet<T>,
+    set: NodeSet,
     /// Ids to add to `set`, along with their base name
-    pending: Vec<(NodeSetDimensions, PendingIds<T>)>,
+    pending: Vec<(NodeSetDimensions, PendingIds)>,
     /// Position in `pending` of the ids of each base name
     positions: BTreeMap<NodeSetDimensions, usize>,
     /// Position in `pending` of the ids which were added last
@@ -510,37 +481,21 @@ where
 
 /// Ids which are waiting to be added to a set
 #[derive(Debug, Clone)]
-enum PendingIds<T>
-where
-    T: IdRange,
-{
+enum PendingIds {
     /// Ids of nodes which have a single id
-    Range(T::Builder),
+    Range(IdRangeBuilder),
     /// Ranks of the ids of nodes which have several ids, one row per node
     Rows(Vec<Row>),
 }
 
-impl NodeSetBuilder<crate::IdRangeIntervals> {
-    /// Returns a builder which holds no node
-    pub fn new() -> Self {
-        Self::default()
-    }
-}
-
-impl<T> Default for NodeSetBuilder<T>
-where
-    T: IdRange,
-{
+impl Default for NodeSetBuilder {
     fn default() -> Self {
         Self::from(NodeSet::default())
     }
 }
 
-impl<T> From<NodeSet<T>> for NodeSetBuilder<T>
-where
-    T: IdRange,
-{
-    fn from(set: NodeSet<T>) -> Self {
+impl From<NodeSet> for NodeSetBuilder {
+    fn from(set: NodeSet) -> Self {
         Self {
             set,
             pending: Vec::new(),
@@ -550,19 +505,18 @@ where
     }
 }
 
-impl<T> From<NodeSetBuilder<T>> for NodeSet<T>
-where
-    T: IdRange,
-{
-    fn from(builder: NodeSetBuilder<T>) -> Self {
+impl From<NodeSetBuilder> for NodeSet {
+    fn from(builder: NodeSetBuilder) -> Self {
         builder.into_nodeset()
     }
 }
 
-impl<T> NodeSetBuilder<T>
-where
-    T: IdRange,
-{
+impl NodeSetBuilder {
+    /// Returns a builder which holds no node
+    pub fn new() -> Self {
+        Self::default()
+    }
+
     /// Adds the nodes of a nodeset expression such as `node1` or
     /// `node[1-5],login2`
     ///
@@ -580,11 +534,11 @@ where
     /// name
     ///
     /// The base name must have exactly one dimension.
-    pub(crate) fn range_builder<D>(&mut self, base: &D) -> &mut T::Builder
+    pub(crate) fn range_builder<D>(&mut self, base: &D) -> &mut IdRangeBuilder
     where
         D: Dimensions,
     {
-        match self.pending(base, || PendingIds::Range(T::Builder::default())) {
+        match self.pending(base, || PendingIds::Range(IdRangeBuilder::default())) {
             PendingIds::Range(builder) => builder,
             PendingIds::Rows(_) => panic!("Mismatched set kinds"),
         }
@@ -608,7 +562,7 @@ where
     /// Returns the ids which are waiting to be added to the nodes which have
     /// the given base name, starting from those `new` returns if there are
     /// none
-    fn pending<D>(&mut self, base: &D, new: impl FnOnce() -> PendingIds<T>) -> &mut PendingIds<T>
+    fn pending<D>(&mut self, base: &D, new: impl FnOnce() -> PendingIds) -> &mut PendingIds
     where
         D: Dimensions,
     {
@@ -643,7 +597,7 @@ where
 
     /// Adds the nodes whose ids are in a product of ranges, one per
     /// dimension of the given base name
-    pub(crate) fn push_product(&mut self, base: &dyn Dimensions, ranges: Vec<T>) {
+    pub(crate) fn push_product(&mut self, base: &dyn Dimensions, ranges: Vec<IdRange>) {
         let product = IdRangeProduct { ranges };
 
         match self.set.bases.get_mut(base) {
@@ -660,7 +614,7 @@ where
     }
 
     /// Adds the nodes of `other`
-    pub fn extend(&mut self, other: &NodeSet<T>) {
+    pub fn extend(&mut self, other: &NodeSet) {
         for (dimname, oset) in other.bases.iter() {
             match oset {
                 IdSetKind::None => {
@@ -690,7 +644,7 @@ where
     }
 
     /// Returns the set of all the nodes which were added
-    pub fn into_nodeset(mut self) -> NodeSet<T> {
+    pub fn into_nodeset(mut self) -> NodeSet {
         for (dimname, ids) in self.pending {
             let ids = match ids {
                 PendingIds::Range(builder) => IdSetKind::Single(builder.build()),
@@ -717,15 +671,12 @@ where
     }
 }
 
-impl<T> std::str::FromStr for NodeSet<T>
-where
-    T: IdRange,
-{
+impl std::str::FromStr for NodeSet {
     type Err = NodeSetParseError;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         let resolver = Resolver::get_global();
-        Parser::with_resolver(resolver, None).parse::<T>(s)
+        Parser::with_resolver(resolver, None).parse(s)
     }
 }
 
@@ -834,16 +785,9 @@ impl NodeSetDimensions {
                 .all(|(index, name)| other.name(index) == Some(name))
     }
 
-    pub(crate) fn fmt_ranges<T>(
-        &self,
-        f: &mut dyn fmt::Write,
-        ranges: impl IntoIterator<Item = T>,
-    ) -> fmt::Result
-    where
-        T: fmt::Display,
-    {
+    pub(crate) fn fmt_ranges(&self, f: &mut dyn fmt::Write, ranges: &[IdRange]) -> fmt::Result {
         let mut dimnames = self.dimnames.iter();
-        for r in ranges.into_iter() {
+        for r in ranges {
             f.write_str(
                 dimnames
                     .next()
@@ -868,10 +812,7 @@ impl NodeSetDimensions {
     }
 }
 
-impl<T> fmt::Display for NodeSet<T>
-where
-    T: IdRange,
-{
+impl fmt::Display for NodeSet {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         let mut first = true;
 
@@ -884,7 +825,7 @@ where
                     write!(f, "{}", dim.dimnames[0])?;
                 }
                 IdSetKind::Single(set) => {
-                    dim.fmt_ranges(f, [set])?;
+                    dim.fmt_ranges(f, std::slice::from_ref(set))?;
                 }
                 IdSetKind::Multiple(set) => {
                     set.fmt_dims(f, dim).expect("failed to format string");
@@ -957,63 +898,13 @@ pub enum NodeSetParseError {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::idrange::IdRangeIntervals;
 
-    /// Defines tests which call test functions with each range implementation
-    macro_rules! range_tests {
-        ($($test:ident),* $(,)?) => {
-            $(
-                mod $test {
-                    #[test]
-                    fn intervals() {
-                        super::$test::<super::IdRangeIntervals>();
-                    }
-                }
-            )*
-        };
+    fn parse_to_fold(ns: &str) -> Result<String, NodeSetParseError> {
+        ns.parse::<NodeSet>().map(|ns| ns.to_string())
     }
 
-    range_tests!(
-        test_nodeset_empty,
-        test_nodeset_parse,
-        test_rangeset_parse,
-        test_rangeset_parse_affix,
-        test_rangeset_nodeset_parse,
-        test_nodeset_parse_with_suffix_component,
-        test_nodeset_parse_with_affix_id,
-        test_nodeset_intersect,
-        test_nodeset_overflow,
-        test_nodeset_overflow_affix,
-        test_nodeset_zero_step,
-        test_nodeset_symmetric_diff,
-        test_nodeset_len,
-        test_nodeset_fold,
-        test_nodeset_iter,
-        test_nodeset_iter_exhausted,
-        test_nodeset_padded,
-        test_nodeset_fold_digit_boundaries,
-        test_nodeset_parse_operators,
-        test_rangeset_parse_operators,
-        test_nodeset_late_fold,
-        test_nodeset_builder,
-        test_nodeset_insert,
-        test_nodeset_multiple_bases,
-        test_nodeset_unsorted,
-        test_nodeset_sorted,
-        test_nodeset_names_with_several_ids,
-        test_nodeset_names_with_many_ids,
-        test_nodeset_names_and_ranges,
-        test_nodeset_repeated_names,
-        test_nodeset_operations_on_names,
-        test_nodeset_builder_names_with_several_ids,
-    );
-
-    fn parse_to_fold<T: IdRange>(ns: &str) -> Result<String, NodeSetParseError> {
-        ns.parse::<NodeSet<T>>().map(|ns| ns.to_string())
-    }
-
-    fn parse_to_vec<T: IdRange>(ns: &str) -> Result<Vec<String>, NodeSetParseError> {
-        ns.parse::<NodeSet<T>>().map(|ns| {
+    fn parse_to_vec(ns: &str) -> Result<Vec<String>, NodeSetParseError> {
+        ns.parse::<NodeSet>().map(|ns| {
             let mut r: Vec<_> = ns.iter().collect();
             r.sort();
             r
@@ -1021,78 +912,74 @@ mod tests {
     }
 
     /// Returns the folded form of an expression and its number of nodes
-    fn folded<T: IdRange>(expression: &str) -> (String, usize) {
-        let nodes: NodeSet<T> = expression.parse().expect("the expression should be valid");
+    fn folded(expression: &str) -> (String, usize) {
+        let nodes: NodeSet = expression.parse().expect("the expression should be valid");
 
         (nodes.to_string(), nodes.len())
     }
 
-    fn test_nodeset_names_with_several_ids<T: IdRange>() {
+    #[test]
+    fn test_nodeset_names_with_several_ids() {
         assert_eq!(
-            folded::<T>("r1c2,r2c1,r1c1,r2c2"),
+            folded("r1c2,r2c1,r1c1,r2c2"),
             ("r[1-2]c[1-2]".to_string(), 4)
         );
         assert_eq!(
-            folded::<T>("r1c1n01-ib r1c1n02-ib r1c2n01-ib"),
+            folded("r1c1n01-ib r1c1n02-ib r1c2n01-ib"),
             ("r1c1n[01-02]-ib,r1c2n01-ib".to_string(), 3)
         );
+        assert_eq!(folded("r1c01,r1c1,r2c1"), ("r1c[1,01],r2c1".to_string(), 3));
         assert_eq!(
-            folded::<T>("r1c01,r1c1,r2c1"),
-            ("r1c[1,01],r2c1".to_string(), 3)
-        );
-        assert_eq!(
-            folded::<T>("r2c2,r1c1,r2c1,node3,node1,r1c2,node2"),
+            folded("r2c2,r1c1,r2c1,node3,node1,r1c2,node2"),
             ("node[1-3],r[1-2]c[1-2]".to_string(), 7)
         );
     }
 
-    fn test_nodeset_names_with_many_ids<T: IdRange>() {
+    #[test]
+    fn test_nodeset_names_with_many_ids() {
         assert_eq!(
-            folded::<T>("a1b1c1d1e2,a1b1c1d1e1,a1b1c1d1e3"),
+            folded("a1b1c1d1e2,a1b1c1d1e1,a1b1c1d1e3"),
             ("a1b1c1d1e[1-3]".to_string(), 3)
         );
         assert_eq!(
-            folded::<T>("a1b1c1d1e1f1,a1b1c1d1e1f2"),
+            folded("a1b1c1d1e1f1,a1b1c1d1e1f2"),
             ("a1b1c1d1e1f[1-2]".to_string(), 2)
         );
     }
 
-    fn test_nodeset_names_and_ranges<T: IdRange>() {
+    #[test]
+    fn test_nodeset_names_and_ranges() {
         assert_eq!(
-            folded::<T>("r1c1,r[1-2]c2,r2c1"),
+            folded("r1c1,r[1-2]c2,r2c1"),
             ("r[1-2]c[1-2]".to_string(), 4)
         );
         assert_eq!(
-            folded::<T>("r[1-2]c[1-2],r3c1,r3c2"),
+            folded("r[1-2]c[1-2],r3c1,r3c2"),
             ("r[1-3]c[1-2]".to_string(), 6)
         );
     }
 
-    fn test_nodeset_repeated_names<T: IdRange>() {
-        assert_eq!(
-            folded::<T>("r1c1,r1c1,r1c2,r1c1"),
-            ("r1c[1-2]".to_string(), 2)
-        );
+    #[test]
+    fn test_nodeset_repeated_names() {
+        assert_eq!(folded("r1c1,r1c1,r1c2,r1c1"), ("r1c[1-2]".to_string(), 2));
     }
 
-    fn test_nodeset_operations_on_names<T: IdRange>() {
+    #[test]
+    fn test_nodeset_operations_on_names() {
         assert_eq!(
-            folded::<T>("r1c1,r1c2,r2c1,r2c2!(r1c2,r2c2)"),
+            folded("r1c1,r1c2,r2c1,r2c2!(r1c2,r2c2)"),
             ("r[1-2]c1".to_string(), 2)
         );
         assert_eq!(
-            folded::<T>("r1c1,r1c2,r2c1&(r1c1,r2c1,r3c1)"),
+            folded("r1c1,r1c2,r2c1&(r1c1,r2c1,r3c1)"),
             ("r[1-2]c1".to_string(), 2)
         );
-        assert_eq!(
-            folded::<T>("r1c1,r1c2^(r1c2,r1c3)"),
-            ("r1c[1,3]".to_string(), 2)
-        );
+        assert_eq!(folded("r1c1,r1c2^(r1c2,r1c3)"), ("r1c[1,3]".to_string(), 2));
 
-        let names: NodeSet<T> = "r1c1,r1c2,r2c1,r2c2"
+        let names: NodeSet = "r1c1,r1c2,r2c1,r2c2"
             .parse()
             .expect("the expression should be valid");
-        let others: NodeSet<T> = "r2c2,r3c2,r1c2"
+        let others: NodeSet = "r2c2,r3c2,r1c2"
             .parse()
             .expect("the expression should be valid");
         assert_eq!(names.union(&others).to_string(), "r[1-2]c[1-2],r3c2");
@@ -1104,8 +991,9 @@ mod tests {
         );
     }
 
-    fn test_nodeset_builder_names_with_several_ids<T: IdRange>() {
-        let mut builder = NodeSetBuilder::<T>::default();
+    #[test]
+    fn test_nodeset_builder_names_with_several_ids() {
+        let mut builder = NodeSetBuilder::default();
         for name in ["r1c1", "r2c2", "r1c2", "r1c1"] {
             builder.push(name).expect("the name should be valid");
         }
@@ -1122,215 +1010,216 @@ mod tests {
         assert_eq!(nodes.len(), 6);
     }
 
-    fn test_nodeset_empty<T: IdRange>() {
-        let id1: NodeSet<T> = "".parse().unwrap();
+    #[test]
+    fn test_nodeset_empty() {
+        let id1: NodeSet = "".parse().unwrap();
         assert!(id1.is_empty());
 
-        let id1: NodeSet<T> = "x[1-2],b".parse().unwrap();
-        let id2: NodeSet<T> = "x[3-4],c".parse().unwrap();
+        let id1: NodeSet = "x[1-2],b".parse().unwrap();
+        let id2: NodeSet = "x[3-4],c".parse().unwrap();
 
         assert!(id1.intersection(&id2).is_empty());
     }
 
-    fn test_nodeset_parse<T: IdRange>() {
-        let id1: NodeSet<T> = "x[1-10/2,5]y[1-7]z3,x[1-10/2,5]y[1-7]z2".parse().unwrap();
-        let id2: NodeSet<T> = "x[2-5]y7z[2,3]".parse().unwrap();
+    #[test]
+    fn test_nodeset_parse() {
+        let id1: NodeSet = "x[1-10/2,5]y[1-7]z3,x[1-10/2,5]y[1-7]z2".parse().unwrap();
+        let id2: NodeSet = "x[2-5]y7z[2,3]".parse().unwrap();
 
         assert_eq!(id1.to_string(), "x[1,3,5,7,9]y[1-7]z[2-3]");
         assert_eq!(id2.to_string(), "x[2-5]y7z[2-3]");
         assert_eq!(id1.intersection(&id2).to_string(), "x[3,5]y7z[2-3]");
     }
 
-    fn test_rangeset_parse<T: IdRange>() {
-        let id1: NodeSet<T> = "12,3".parse().unwrap();
-        let id2: NodeSet<T> = "0-10/2,3".parse().unwrap();
+    #[test]
+    fn test_rangeset_parse() {
+        let id1: NodeSet = "12,3".parse().unwrap();
+        let id2: NodeSet = "0-10/2,3".parse().unwrap();
 
         assert_eq!(id1.to_string(), "3,12");
         assert_eq!(id2.to_string(), "0,2-4,6,8,10");
         assert_eq!(id1.intersection(&id2).to_string(), "3");
 
-        assert_eq!(parse_to_vec::<T>("[1,2]").unwrap(), vec!["1", "2"]);
+        assert_eq!(parse_to_vec("[1,2]").unwrap(), vec!["1", "2"]);
     }
 
-    fn test_rangeset_parse_affix<T: IdRange>() {
+    #[test]
+    fn test_rangeset_parse_affix() {
+        assert_eq!(parse_to_vec("50[01,20]").unwrap(), vec!["5001", "5020"]);
+        assert_eq!(parse_to_vec("[01,2]50").unwrap(), vec!["0150", "250"]);
         assert_eq!(
-            parse_to_vec::<T>("50[01,20]").unwrap(),
-            vec!["5001", "5020"]
-        );
-        assert_eq!(parse_to_vec::<T>("[01,2]50").unwrap(), vec!["0150", "250"]);
-        assert_eq!(
-            parse_to_vec::<T>("05[1,10]05").unwrap(),
+            parse_to_vec("05[1,10]05").unwrap(),
             vec!["051005", "05105",]
         );
-        assert!(parse_to_vec::<T>("05[1,10]05[0]").is_err());
-        assert!(parse_to_vec::<T>("[1][0]").is_err());
+        assert!(parse_to_vec("05[1,10]05[0]").is_err());
+        assert!(parse_to_vec("[1][0]").is_err());
     }
 
-    fn test_rangeset_nodeset_parse<T: IdRange>() {
-        assert_eq!(parse_to_vec::<T>("1,2a").unwrap(), vec!["1", "2a"]);
+    #[test]
+    fn test_rangeset_nodeset_parse() {
+        assert_eq!(parse_to_vec("1,2a").unwrap(), vec!["1", "2a"]);
 
-        assert_eq!(parse_to_vec::<T>("1-2a").unwrap(), vec!["1-2a"]);
+        assert_eq!(parse_to_vec("1-2a").unwrap(), vec!["1-2a"]);
 
-        assert_eq!(parse_to_vec::<T>("0-4/20a").unwrap(), vec!["0-4/20a"]);
+        assert_eq!(parse_to_vec("0-4/20a").unwrap(), vec!["0-4/20a"]);
         assert_eq!(
-            parse_to_vec::<T>("0-4/2,0a").unwrap(),
+            parse_to_vec("0-4/2,0a").unwrap(),
             vec!["0", "0a", "2", "4",]
         );
     }
 
-    fn test_nodeset_parse_with_suffix_component<T: IdRange>() {
-        assert_eq!(parse_to_fold::<T>("a[1-3]_e,a4_e").unwrap(), "a[1-4]_e");
+    #[test]
+    fn test_nodeset_parse_with_suffix_component() {
+        assert_eq!(parse_to_fold("a[1-3]_e,a4_e").unwrap(), "a[1-4]_e");
         assert_eq!(
-            parse_to_vec::<T>("a[1-3]_e,a4_e").unwrap(),
+            parse_to_vec("a[1-3]_e,a4_e").unwrap(),
             vec!["a1_e", "a2_e", "a3_e", "a4_e"]
         );
 
         assert_eq!(
-            parse_to_fold::<T>("a[10-11]b[2-3]_cd").unwrap(),
+            parse_to_fold("a[10-11]b[2-3]_cd").unwrap(),
             "a[10-11]b[2-3]_cd"
         );
         assert_eq!(
-            parse_to_vec::<T>("a[10-11]b[2-3]_cd").unwrap(),
+            parse_to_vec("a[10-11]b[2-3]_cd").unwrap(),
             vec!["a10b2_cd", "a10b3_cd", "a11b2_cd", "a11b3_cd"]
         );
     }
 
-    fn test_nodeset_parse_with_affix_id<T: IdRange>() {
+    #[test]
+    fn test_nodeset_parse_with_affix_id() {
         assert_eq!(
-            parse_to_vec::<T>("a10[1-3]").unwrap(),
+            parse_to_vec("a10[1-3]").unwrap(),
             vec!["a101", "a102", "a103"]
         );
 
         assert_eq!(
-            parse_to_vec::<T>("a[1-3]10").unwrap(),
+            parse_to_vec("a[1-3]10").unwrap(),
             vec!["a110", "a210", "a310"]
         );
 
         assert_eq!(
-            parse_to_vec::<T>("a10[1-3]10").unwrap(),
+            parse_to_vec("a10[1-3]10").unwrap(),
             vec!["a10110", "a10210", "a10310"]
         );
 
         assert_eq!(
-            parse_to_vec::<T>("a00[1-3]00").unwrap(),
+            parse_to_vec("a00[1-3]00").unwrap(),
             vec!["a00100", "a00200", "a00300"]
         );
 
         assert_eq!(
-            parse_to_vec::<T>("a20[0-100/20]5").unwrap(),
+            parse_to_vec("a20[0-100/20]5").unwrap(),
             vec!["a2005", "a201005", "a20205", "a20405", "a20605", "a20805"]
         );
 
         assert_eq!(
-            parse_to_vec::<T>("a02[0-100/20]05").unwrap(),
+            parse_to_vec("a02[0-100/20]05").unwrap(),
             vec!["a02005", "a0210005", "a022005", "a024005", "a026005", "a028005",]
         );
     }
 
-    fn test_nodeset_intersect<T: IdRange>() {
-        let id1: NodeSet<T> = "x[1-10/2,5]y[1-7]z3,x[1-10/2,5]y[1-7]z2".parse().unwrap();
-        let id2: NodeSet<T> = "x[2-5]y7z[2,3]".parse().unwrap();
+    #[test]
+    fn test_nodeset_intersect() {
+        let id1: NodeSet = "x[1-10/2,5]y[1-7]z3,x[1-10/2,5]y[1-7]z2".parse().unwrap();
+        let id2: NodeSet = "x[2-5]y7z[2,3]".parse().unwrap();
 
         assert_eq!(id1.intersection(&id2).fold().to_string(), "x[3,5]y7z[2-3]");
 
-        let id1: NodeSet<T> = "a1 a2".parse().unwrap();
-        let id2: NodeSet<T> = "b1 b2".parse().unwrap();
+        let id1: NodeSet = "a1 a2".parse().unwrap();
+        let id2: NodeSet = "b1 b2".parse().unwrap();
 
         assert!(id1.intersection(&id2).is_empty(),);
     }
 
-    fn test_nodeset_overflow<T: IdRange>() {
-        assert!(parse_to_vec::<T>("a10000000000").is_err());
-        assert!(parse_to_vec::<T>("a[9999999999-10000000000]").is_err());
+    #[test]
+    fn test_nodeset_overflow() {
+        assert!(parse_to_vec("a10000000000").is_err());
+        assert!(parse_to_vec("a[9999999999-10000000000]").is_err());
+        assert_eq!(parse_to_vec("a3183856184").unwrap(), vec!["a3183856184"]);
+        assert!(parse_to_vec("a03183856185").is_err());
+        assert!(parse_to_vec("a[3183856184-3183856185]").is_err());
+        assert!(parse_to_vec("a00000000000").is_err());
+        assert_eq!(parse_to_vec("a0000000000").unwrap(), vec!["a0000000000"]);
         assert_eq!(
-            parse_to_vec::<T>("a3183856184").unwrap(),
-            vec!["a3183856184"]
-        );
-        assert!(parse_to_vec::<T>("a03183856185").is_err());
-        assert!(parse_to_vec::<T>("a[3183856184-3183856185]").is_err());
-        assert!(parse_to_vec::<T>("a00000000000").is_err());
-        assert_eq!(
-            parse_to_vec::<T>("a0000000000").unwrap(),
-            vec!["a0000000000"]
-        );
-        assert_eq!(
-            parse_to_vec::<T>("a[3183856183-3183856184]").unwrap(),
+            parse_to_vec("a[3183856183-3183856184]").unwrap(),
             vec!["a3183856183", "a3183856184"]
         );
         assert_eq!(
-            parse_to_vec::<T>("a[3183856170-3183856184/10]").unwrap(),
+            parse_to_vec("a[3183856170-3183856184/10]").unwrap(),
             vec!["a3183856170", "a3183856180"]
         );
 
         assert_eq!(
-            parse_to_vec::<T>("a[3183856170-3183856184/2000000000]").unwrap(),
+            parse_to_vec("a[3183856170-3183856184/2000000000]").unwrap(),
             vec!["a3183856170"]
         );
-        assert!(parse_to_vec::<T>("a[3183856170-3183856184/20000000000]").is_err(),);
+        assert!(parse_to_vec("a[3183856170-3183856184/20000000000]").is_err(),);
     }
 
-    fn test_nodeset_overflow_affix<T: IdRange>() {
-        assert!(parse_to_vec::<T>("a10000[0,1]00000").is_err());
-        assert!(parse_to_vec::<T>("a00000[0,1]00000").is_err());
+    #[test]
+    fn test_nodeset_overflow_affix() {
+        assert!(parse_to_vec("a10000[0,1]00000").is_err());
+        assert!(parse_to_vec("a00000[0,1]00000").is_err());
         assert_eq!(
-            parse_to_vec::<T>("n000000000[0-0]").unwrap(),
+            parse_to_vec("n000000000[0-0]").unwrap(),
             vec!["n0000000000"]
         );
-        assert!(parse_to_vec::<T>("n000000000[0-10]").is_err());
+        assert!(parse_to_vec("n000000000[0-10]").is_err());
         assert_eq!(
-            parse_to_fold::<T>("n00000000[0-10]").unwrap(),
+            parse_to_fold("n00000000[0-10]").unwrap(),
             "n[000000000-000000009,0000000010]"
         );
 
         assert_eq!(
-            parse_to_fold::<T>("n31838561[0-84]").unwrap(),
+            parse_to_fold("n31838561[0-84]").unwrap(),
             "n[318385610-318385619,3183856110-3183856184]"
         );
 
-        assert_eq!("a318385[0-61]84".parse::<NodeSet<T>>().unwrap().len(), 62);
-        assert!(parse_to_fold::<T>("a318385[0-62]84").is_err());
-        assert!(parse_to_fold::<T>("a318385[0-61]85").is_err());
+        assert_eq!("a318385[0-61]84".parse::<NodeSet>().unwrap().len(), 62);
+        assert!(parse_to_fold("a318385[0-62]84").is_err());
+        assert!(parse_to_fold("a318385[0-61]85").is_err());
 
+        assert_eq!("a[3183855-3183856]84".parse::<NodeSet>().unwrap().len(), 2);
         assert_eq!(
-            "a[3183855-3183856]84".parse::<NodeSet<T>>().unwrap().len(),
-            2
-        );
-        assert_eq!(
-            parse_to_vec::<T>("a[31838560-31838561]84").unwrap(),
+            parse_to_vec("a[31838560-31838561]84").unwrap(),
             vec!["a3183856084", "a3183856184"]
         );
     }
 
-    fn test_nodeset_zero_step<T: IdRange>() {
+    #[test]
+    fn test_nodeset_zero_step() {
         for ns in ["a[1-5/0]", "[1-5/0]"] {
             assert!(matches!(
-                parse_to_fold::<T>(ns),
+                parse_to_fold(ns),
                 Err(NodeSetParseError::RangeError(RangeStepError::ZeroStep))
             ));
         }
     }
 
-    fn test_nodeset_symmetric_diff<T: IdRange>() {
-        let id1: NodeSet<T> = "x[1-10/2,5]y[1-7]z3,x[1-10/2,5]y[1-7]z2".parse().unwrap();
-        let id2: NodeSet<T> = "x[2-5]y7z[2,3]".parse().unwrap();
+    #[test]
+    fn test_nodeset_symmetric_diff() {
+        let id1: NodeSet = "x[1-10/2,5]y[1-7]z3,x[1-10/2,5]y[1-7]z2".parse().unwrap();
+        let id2: NodeSet = "x[2-5]y7z[2,3]".parse().unwrap();
 
         assert_eq!(
             id1.symmetric_difference(&id2).fold().to_string(),
             "x[1,7,9]y[1-7]z[2-3],x[2,4]y7z[2-3],x[3,5]y[1-6]z[2-3]"
         );
 
-        let id1: NodeSet<T> = "a1 b1 a2".parse().unwrap();
-        let id2: NodeSet<T> = "b1 a2 a3".parse().unwrap();
+        let id1: NodeSet = "a1 b1 a2".parse().unwrap();
+        let id2: NodeSet = "b1 a2 a3".parse().unwrap();
 
         assert_eq!(id1.symmetric_difference(&id2).to_string(), "a[1,3]");
     }
 
-    fn test_nodeset_len<T: IdRange>() {
-        let id1: NodeSet<T> = "a b".parse().unwrap();
-        let id2: NodeSet<T> = "a[0-9]b".parse().unwrap();
-        let id3: NodeSet<T> = "a[0-9]b[0-8]".parse().unwrap();
-        let id4: NodeSet<T> = "a[0-10000] b[0-100]".parse().unwrap();
-        let id5: NodeSet<T> = "a[00-20]".parse().unwrap();
+    #[test]
+    fn test_nodeset_len() {
+        let id1: NodeSet = "a b".parse().unwrap();
+        let id2: NodeSet = "a[0-9]b".parse().unwrap();
+        let id3: NodeSet = "a[0-9]b[0-8]".parse().unwrap();
+        let id4: NodeSet = "a[0-10000] b[0-100]".parse().unwrap();
+        let id5: NodeSet = "a[00-20]".parse().unwrap();
 
         assert_eq!(id1.len(), 2);
         assert_eq!(id2.len(), 10);
@@ -1339,25 +1228,26 @@ mod tests {
         assert_eq!(id5.len(), 21);
     }
 
-    fn test_nodeset_fold<T: IdRange>() {
+    #[test]
+    fn test_nodeset_fold() {
         assert_eq!(
-            parse_to_fold::<T>("a[1-10/2,5]b[1-7]c3,a[1-10/2,5]b[1-7]c2").unwrap(),
+            parse_to_fold("a[1-10/2,5]b[1-7]c3,a[1-10/2,5]b[1-7]c2").unwrap(),
             "a[1,3,5,7,9]b[1-7]c[2-3]"
         );
         assert_eq!(
-            parse_to_fold::<T>("a[0-10]b[0-10],a[0-20]b[0-10]").unwrap(),
+            parse_to_fold("a[0-10]b[0-10],a[0-20]b[0-10]").unwrap(),
             "a[0-20]b[0-10]"
         );
         assert_eq!(
-            parse_to_fold::<T>("x[0-10]y[0-10],x[8-18]y[8-18],x[11-18]y[0-7]").unwrap(),
+            parse_to_fold("x[0-10]y[0-10],x[8-18]y[8-18],x[11-18]y[0-7]").unwrap(),
             "x[0-7]y[0-10],x[8-18]y[0-18]"
         );
         assert_eq!(
-            parse_to_fold::<T>("x[10-11]y[0,2]z1,x10y1z1").unwrap(),
+            parse_to_fold("x[10-11]y[0,2]z1,x10y1z1").unwrap(),
             "x10y[0-2]z1,x11y[0,2]z1"
         );
         assert_eq!(
-            parse_to_fold::<T>(
+            parse_to_fold(
                 "x4y[5-9],x[6-10]y[3-5],x[4-8]y[7-11],x[6-10]y[0-3],x[3-6]y[6-7],x[5-9]y5,\
                  x[7-11]y[1-2]"
             )
@@ -1367,13 +1257,14 @@ mod tests {
     }
 
     /// Returns the nodes of a set in the order they are iterated
-    fn parse_to_list<T: IdRange>(ns: &str) -> Vec<String> {
-        ns.parse::<NodeSet<T>>().unwrap().iter().collect()
+    fn parse_to_list(ns: &str) -> Vec<String> {
+        ns.parse::<NodeSet>().unwrap().iter().collect()
     }
 
-    fn test_nodeset_iter<T: IdRange>() {
+    #[test]
+    fn test_nodeset_iter() {
         assert_eq!(
-            parse_to_vec::<T>("a[1-2]b[1-2]").unwrap(),
+            parse_to_vec("a[1-2]b[1-2]").unwrap(),
             vec!["a1b1", "a1b2", "a2b1", "a2b2"]
         );
 
@@ -1382,32 +1273,30 @@ mod tests {
         for (x, y, z, w) in itertools::iproduct!(0..2, 2..4, 5..7, 7..9) {
             expected.push(format!("x{x}y{y}z{z}w{w}"));
         }
-        assert_eq!(parse_to_list::<T>("x[0-1]y[2-3]z[5-6]w[7-8]"), expected);
+        assert_eq!(parse_to_list("x[0-1]y[2-3]z[5-6]w[7-8]"), expected);
 
         // Ids whose number of digits changes
+        assert_eq!(parse_to_list("a[8-11]"), vec!["a8", "a9", "a10", "a11"]);
         assert_eq!(
-            parse_to_list::<T>("a[8-11]"),
-            vec!["a8", "a9", "a10", "a11"]
-        );
-        assert_eq!(
-            parse_to_list::<T>("a[098-101]"),
+            parse_to_list("a[098-101]"),
             vec!["a098", "a099", "a100", "a101"]
         );
         assert_eq!(
-            parse_to_list::<T>("r[9-10]c[99-100]"),
+            parse_to_list("r[9-10]c[99-100]"),
             vec!["r9c99", "r9c100", "r10c99", "r10c100"]
         );
 
         // Several base names, with a suffix or without id
         assert_eq!(
-            parse_to_list::<T>("c3,b,a[1-2]-ib"),
+            parse_to_list("c3,b,a[1-2]-ib"),
             vec!["a1-ib", "a2-ib", "b", "c3"]
         );
     }
 
-    fn test_nodeset_iter_exhausted<T: IdRange>() {
+    #[test]
+    fn test_nodeset_iter_exhausted() {
         for ns in ["a[1-2]", "a[1-2]b[1-2]", "a,b", "a[1-2],b[1-2]c[1-2],d", ""] {
-            let ns: NodeSet<T> = ns.parse().unwrap();
+            let ns: NodeSet = ns.parse().unwrap();
 
             let mut nodes = ns.iter();
             assert_eq!(nodes.by_ref().count(), ns.len());
@@ -1426,56 +1315,55 @@ mod tests {
         }
     }
 
-    fn test_nodeset_padded<T: IdRange>() {
+    #[test]
+    fn test_nodeset_padded() {
         assert_eq!(
-            parse_to_fold::<T>("a01 a02 a9 a0 a00 a1 a09 a10").unwrap(),
+            parse_to_fold("a01 a02 a9 a0 a00 a1 a09 a10").unwrap(),
             "a[0-1,9,00-02,09-10]"
         );
 
         assert_eq!(
-            parse_to_fold::<T>("n[001-999] n[1000]").unwrap(),
+            parse_to_fold("n[001-999] n[1000]").unwrap(),
             "n[001-999,1000]"
         );
 
         assert_eq!(
-            parse_to_fold::<T>("n[000-999] n[1000] n1001 n0 n1").unwrap(),
+            parse_to_fold("n[000-999] n[1000] n1001 n0 n1").unwrap(),
             "n[0-1,000-999,1000-1001]"
         );
 
         assert_eq!(
-            parse_to_fold::<T>("n[0000-1000] n[1000-10000] n1001 n1 n00").unwrap(),
+            parse_to_fold("n[0000-1000] n[1000-10000] n1001 n1 n00").unwrap(),
             "n[1,00,0000-9999,10000]"
         );
 
         assert_eq!(
-            parse_to_fold::<T>("n[0000000000-0000000001]").unwrap(),
+            parse_to_fold("n[0000000000-0000000001]").unwrap(),
             "n[0000000000-0000000001]"
         );
 
-        assert_eq!(parse_to_fold::<T>("a9,a010").unwrap(), "a[9,010]");
-        assert_eq!(parse_to_fold::<T>("a99,a0100").unwrap(), "a[99,0100]");
+        assert_eq!(parse_to_fold("a9,a010").unwrap(), "a[9,010]");
+        assert_eq!(parse_to_fold("a99,a0100").unwrap(), "a[99,0100]");
         assert_eq!(
-            parse_to_fold::<T>("a[8-9],a[010-011]").unwrap(),
+            parse_to_fold("a[8-9],a[010-011]").unwrap(),
             "a[8-9,010-011]"
         );
 
-        assert_eq!(parse_to_fold::<T>("a0500000000").unwrap(), "a0500000000");
-        assert_eq!(
-            parse_to_vec::<T>("a0500000000").unwrap(),
-            vec!["a0500000000"]
-        );
+        assert_eq!(parse_to_fold("a0500000000").unwrap(), "a0500000000");
+        assert_eq!(parse_to_vec("a0500000000").unwrap(), vec!["a0500000000"]);
 
         assert_eq!(
-            parse_to_fold::<T>("a0999999999,a999999999").unwrap(),
+            parse_to_fold("a0999999999,a999999999").unwrap(),
             "a[999999999,0999999999]"
         );
 
-        let ns: NodeSet<T> = "a[0999999998-1000000001]".parse().unwrap();
+        let ns: NodeSet = "a[0999999998-1000000001]".parse().unwrap();
         assert_eq!(ns.to_string(), "a[0999999998-1000000001]");
         assert_eq!(ns.len(), 4);
     }
 
-    fn test_nodeset_fold_digit_boundaries<T: IdRange>() {
+    #[test]
+    fn test_nodeset_fold_digit_boundaries() {
         for folded in [
             "a[9-10]",
             "a[09-10]",
@@ -1490,80 +1378,68 @@ mod tests {
             "a[0999999998-1000000001]",
             "a[3183856183-3183856184]",
         ] {
-            assert_eq!(parse_to_fold::<T>(folded).unwrap(), folded);
+            assert_eq!(parse_to_fold(folded).unwrap(), folded);
         }
 
         assert_eq!(
             "a[8-11]"
-                .parse::<NodeSet<T>>()
+                .parse::<NodeSet>()
                 .unwrap()
                 .iter()
                 .collect::<Vec<_>>(),
             vec!["a8", "a9", "a10", "a11"]
         );
-        assert_eq!("a[5-9,00-05]".parse::<NodeSet<T>>().unwrap().len(), 11);
+        assert_eq!("a[5-9,00-05]".parse::<NodeSet>().unwrap().len(), 11);
     }
 
-    fn test_nodeset_parse_operators<T: IdRange>() {
+    #[test]
+    fn test_nodeset_parse_operators() {
         assert_eq!(
-            parse_to_fold::<T>("node[0-10] - (node[0-5] + node[7-8], node9 node10)").unwrap(),
+            parse_to_fold("node[0-10] - (node[0-5] + node[7-8], node9 node10)").unwrap(),
             "node6"
         );
-        assert_eq!(
-            parse_to_fold::<T>("node[1-2] ^ node[2-3]").unwrap(),
-            "node[1,3]"
-        );
-        assert_eq!(
-            parse_to_fold::<T>("node[1-2]^node[2-3]").unwrap(),
-            "node[1,3]"
-        );
+        assert_eq!(parse_to_fold("node[1-2] ^ node[2-3]").unwrap(), "node[1,3]");
+        assert_eq!(parse_to_fold("node[1-2]^node[2-3]").unwrap(), "node[1,3]");
+
+        assert_eq!(parse_to_fold("node[1-2] ! node[2-3]").unwrap(), "node1");
+        assert_eq!(parse_to_fold("node[1-2]!node[2-3]").unwrap(), "node1");
+        assert_eq!(parse_to_fold("node[1-2] - node[2-3]").unwrap(), "node1");
 
         assert_eq!(
-            parse_to_fold::<T>("node[1-2] ! node[2-3]").unwrap(),
-            "node1"
-        );
-        assert_eq!(parse_to_fold::<T>("node[1-2]!node[2-3]").unwrap(), "node1");
-        assert_eq!(
-            parse_to_fold::<T>("node[1-2] - node[2-3]").unwrap(),
-            "node1"
-        );
-
-        assert_eq!(
-            parse_to_vec::<T>("node[1-2]-node[2-3]").unwrap(),
+            parse_to_vec("node[1-2]-node[2-3]").unwrap(),
             vec!["node1-node2", "node1-node3", "node2-node2", "node2-node3"]
         );
     }
 
-    fn test_rangeset_parse_operators<T: IdRange>() {
-        assert_eq!(
-            parse_to_fold::<T>("[0-10] - ([0-5] + [7-8],9 10)").unwrap(),
-            "6"
-        );
-        assert_eq!(parse_to_fold::<T>("0-10 - (0-5 + 7-8,9 10)").unwrap(), "6");
-        assert_eq!(parse_to_fold::<T>("1-2 ^ 2-3").unwrap(), "1,3");
-        assert_eq!(parse_to_fold::<T>("[1-2] ^ [2-3]").unwrap(), "1,3");
-        assert_eq!(parse_to_fold::<T>("[1-2]^[2-3]").unwrap(), "1,3");
-        assert_eq!(parse_to_fold::<T>("1-2^2-3").unwrap(), "1,3");
+    #[test]
+    fn test_rangeset_parse_operators() {
+        assert_eq!(parse_to_fold("[0-10] - ([0-5] + [7-8],9 10)").unwrap(), "6");
+        assert_eq!(parse_to_fold("0-10 - (0-5 + 7-8,9 10)").unwrap(), "6");
+        assert_eq!(parse_to_fold("1-2 ^ 2-3").unwrap(), "1,3");
+        assert_eq!(parse_to_fold("[1-2] ^ [2-3]").unwrap(), "1,3");
+        assert_eq!(parse_to_fold("[1-2]^[2-3]").unwrap(), "1,3");
+        assert_eq!(parse_to_fold("1-2^2-3").unwrap(), "1,3");
 
-        assert_eq!(parse_to_fold::<T>("1-2 ! 2-3").unwrap(), "1");
-        assert_eq!(parse_to_fold::<T>("[1-2] ! [2-3]").unwrap(), "1");
-        assert_eq!(parse_to_fold::<T>("1-2 ! 2-3").unwrap(), "1");
-        assert_eq!(parse_to_fold::<T>("[1-2] ! [2-3]").unwrap(), "1");
-        assert_eq!(parse_to_fold::<T>("1-2!2-3").unwrap(), "1");
-        assert_eq!(parse_to_fold::<T>("[1-2]![2-3]").unwrap(), "1");
+        assert_eq!(parse_to_fold("1-2 ! 2-3").unwrap(), "1");
+        assert_eq!(parse_to_fold("[1-2] ! [2-3]").unwrap(), "1");
+        assert_eq!(parse_to_fold("1-2 ! 2-3").unwrap(), "1");
+        assert_eq!(parse_to_fold("[1-2] ! [2-3]").unwrap(), "1");
+        assert_eq!(parse_to_fold("1-2!2-3").unwrap(), "1");
+        assert_eq!(parse_to_fold("[1-2]![2-3]").unwrap(), "1");
 
-        assert_eq!(parse_to_fold::<T>("1-2 - 2-3").unwrap(), "1");
-        assert_eq!(parse_to_fold::<T>("[1-2] - [2-3]").unwrap(), "1");
+        assert_eq!(parse_to_fold("1-2 - 2-3").unwrap(), "1");
+        assert_eq!(parse_to_fold("[1-2] - [2-3]").unwrap(), "1");
         assert_eq!(
-            parse_to_vec::<T>("[1-2]-[2-3]").unwrap(),
+            parse_to_vec("[1-2]-[2-3]").unwrap(),
             vec!["1-2", "1-3", "2-2", "2-3"]
         );
     }
 
-    fn test_nodeset_late_fold<T: IdRange>() {
-        let id1: NodeSet<T> = "a[1-2]b[1-2]".parse().unwrap();
-        let id2: NodeSet<T> = "a[1-2]b[1-4]".parse().unwrap();
-        let id3: NodeSet<T> = "a1b1".parse().unwrap();
+    #[test]
+    fn test_nodeset_late_fold() {
+        let id1: NodeSet = "a[1-2]b[1-2]".parse().unwrap();
+        let id2: NodeSet = "a[1-2]b[1-4]".parse().unwrap();
+        let id3: NodeSet = "a1b1".parse().unwrap();
         let mut builder = id1.into_builder();
         builder.extend(&id2);
 
@@ -1574,8 +1450,9 @@ mod tests {
         assert_eq!(id4.to_string(), "a[1-2]b[1-4]",);
     }
 
-    fn test_nodeset_builder<T: IdRange>() {
-        let mut builder = NodeSetBuilder::<T>::default();
+    #[test]
+    fn test_nodeset_builder() {
+        let mut builder = NodeSetBuilder::default();
         builder.push("a3").unwrap();
         builder.push("a1,b[1-2]c1").unwrap();
         builder.extend(&"a2,b[1-2]c2".parse().unwrap());
@@ -1588,11 +1465,12 @@ mod tests {
         builder.push("a0").unwrap();
         assert_eq!(NodeSet::from(builder).to_string(), "a[0-3],b[1-2]c[1-2]");
 
-        assert!(NodeSetBuilder::<T>::default().into_nodeset().is_empty());
+        assert!(NodeSetBuilder::default().into_nodeset().is_empty());
     }
 
-    fn test_nodeset_insert<T: IdRange>() {
-        let mut ns: NodeSet<T> = "a[1-3,7-9]".parse().unwrap();
+    #[test]
+    fn test_nodeset_insert() {
+        let mut ns: NodeSet = "a[1-3,7-9]".parse().unwrap();
 
         for (nodes, expected) in [
             ("a5", "a[1-3,5,7-9]"),
@@ -1612,32 +1490,32 @@ mod tests {
         assert_eq!(ns.to_string(), "a[0-12],b1,c1d[1-2]");
     }
 
-    fn test_nodeset_multiple_bases<T: IdRange>() {
+    #[test]
+    fn test_nodeset_multiple_bases() {
         assert_eq!(
-            parse_to_vec::<T>("a1,n[40-41],y[100-101],[2-3]y").unwrap(),
+            parse_to_vec("a1,n[40-41],y[100-101],[2-3]y").unwrap(),
             vec!["2y", "3y", "a1", "n40", "n41", "y100", "y101",]
         );
-        assert_eq!(
-            parse_to_vec::<T>("a1,a, 1a").unwrap(),
-            vec!["1a", "a", "a1"]
-        );
-        assert_eq!(parse_to_vec::<T>("a1a,a1a1").unwrap(), vec!["a1a", "a1a1"]);
+        assert_eq!(parse_to_vec("a1,a, 1a").unwrap(), vec!["1a", "a", "a1"]);
+        assert_eq!(parse_to_vec("a1a,a1a1").unwrap(), vec!["a1a", "a1a1"]);
     }
 
-    fn test_nodeset_unsorted<T: IdRange>() {
-        let ns: NodeSet<T> = "a3,a1,a3,a2".parse().unwrap();
+    #[test]
+    fn test_nodeset_unsorted() {
+        let ns: NodeSet = "a3,a1,a3,a2".parse().unwrap();
         assert_eq!(ns.to_string(), "a[1-3]");
         assert_eq!(ns.len(), 3);
 
-        assert_eq!(parse_to_fold::<T>("a3,a1 - a2").unwrap(), "a[1,3]");
-        assert_eq!(parse_to_fold::<T>("(a3,a1) ^ (a2 a1)").unwrap(), "a[2-3]");
-        assert_eq!(parse_to_fold::<T>("a5,a1,a9 & a[1-5]").unwrap(), "a[1,5]");
+        assert_eq!(parse_to_fold("a3,a1 - a2").unwrap(), "a[1,3]");
+        assert_eq!(parse_to_fold("(a3,a1) ^ (a2 a1)").unwrap(), "a[2-3]");
+        assert_eq!(parse_to_fold("a5,a1,a9 & a[1-5]").unwrap(), "a[1,5]");
     }
 
-    fn test_nodeset_sorted<T: IdRange>() {
+    #[test]
+    fn test_nodeset_sorted() {
         assert_eq!(
             "h1,z,a2,a0a,a1a1"
-                .parse::<NodeSet<T>>()
+                .parse::<NodeSet>()
                 .unwrap()
                 .iter()
                 .collect::<Vec<_>>(),

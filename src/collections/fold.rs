@@ -24,10 +24,7 @@ const NO_PRODUCT: u32 = u32::MAX;
 /// The resulting products only depend on the nodes of `products`, not on the
 /// way they are spread over them. `products` must not be empty and all of
 /// them must have the same number of ranges.
-pub(crate) fn fold_products<T>(mut products: Vec<IdRangeProduct<T>>) -> Vec<IdRangeProduct<T>>
-where
-    T: IdRange,
-{
+pub(crate) fn fold_products(mut products: Vec<IdRangeProduct>) -> Vec<IdRangeProduct> {
     let width = products[0].ranges.len();
     let count = u32::try_from(products.len())
         .ok()
@@ -60,12 +57,12 @@ pub(crate) type Row = [u32; ROW_WIDTH];
 /// The resulting products only depend on the nodes. `width` is the number of
 /// ids of each node, which is at most `ROW_WIDTH`. `rows` are sorted and
 /// their duplicates removed; they must not be empty.
-pub(crate) fn fold_rows<T>(rows: &mut Vec<Row>, width: usize) -> Vec<IdRangeProduct<T>>
-where
-    T: IdRange,
-{
+pub(crate) fn fold_rows(rows: &mut Vec<Row>, width: usize) -> Vec<IdRangeProduct> {
     if let [row] = rows[..] {
-        let ranges = row[..width].iter().map(|&rank| T::from(rank)).collect();
+        let ranges = row[..width]
+            .iter()
+            .map(|&rank| IdRange::from(rank))
+            .collect();
         return vec![IdRangeProduct { ranges }];
     }
 
@@ -85,10 +82,7 @@ where
 ///
 /// `rows` must be sorted without duplicates, have the same ranks before
 /// `axes` and not be empty.
-fn fold_sorted_rows<T>(boxes: &mut Boxes<T>, axes: &mut [Axis], rows: &[Row], folded: &mut Vec<u32>)
-where
-    T: IdRange,
-{
+fn fold_sorted_rows(boxes: &mut Boxes, axes: &mut [Axis], rows: &[Row], folded: &mut Vec<u32>) {
     let (axis, next_axes) = axes
         .split_first_mut()
         .expect("nodes should have an id for each axis");
@@ -122,17 +116,14 @@ where
 }
 
 /// Folds the nodes of products of ranges into boxes
-struct Folder<'a, T> {
+struct Folder<'a> {
     /// Products to fold
-    products: &'a [IdRangeProduct<T>],
+    products: &'a [IdRangeProduct],
     /// Distinct boxes of all axes
-    boxes: Boxes<T>,
+    boxes: Boxes,
 }
 
-impl<T> Folder<'_, T>
-where
-    T: IdRange,
-{
+impl Folder<'_> {
     /// Folds the ranges that the products at `positions` have on `axes` and
     /// appends the numbers of the resulting boxes to `folded`
     ///
@@ -177,7 +168,7 @@ where
         }
 
         if next_axes.is_empty() {
-            let mut union = T::Builder::default();
+            let mut union = IdRangeBuilder::default();
             for &position in positions {
                 union.extend(range(position));
             }
@@ -332,7 +323,7 @@ fn end(last: u32) -> u32 {
 /// A box is described by the number of the box which follows it on the next
 /// axes, then by the intervals of ids it has on its first axis, each of them
 /// as its first id and the id which follows its last one.
-struct Boxes<T> {
+struct Boxes {
     /// Descriptions of the boxes one after the other, followed by the
     /// description of the box which is being numbered
     descriptions: Vec<u32>,
@@ -342,7 +333,7 @@ struct Boxes<T> {
     by_hash: HashMap<u64, u32, BuildHasherDefault<HashAsIs>>,
     /// Range that boxes have on their first axis, for the first boxes and
     /// when it has been built
-    ranges: Vec<Option<T>>,
+    ranges: Vec<Option<IdRange>>,
 }
 
 /// What is known of a box besides its description
@@ -356,10 +347,7 @@ struct Entry {
     source: u32,
 }
 
-impl<T> Boxes<T>
-where
-    T: IdRange,
-{
+impl Boxes {
     /// Returns an empty set of boxes with room for `capacity` boxes
     fn with_capacity(capacity: usize) -> Self {
         Self {
@@ -448,7 +436,7 @@ where
     }
 
     /// Sets the range that a box has on its first axis
-    fn set_range(&mut self, number: u32, range: T) {
+    fn set_range(&mut self, number: u32, range: IdRange) {
         let number = number as usize;
         if self.ranges.len() <= number {
             self.ranges.resize_with(number + 1, || None);
@@ -465,8 +453,8 @@ where
         mut self,
         width: usize,
         folded: &[u32],
-        sources: &mut [IdRangeProduct<T>],
-    ) -> Vec<IdRangeProduct<T>> {
+        sources: &mut [IdRangeProduct],
+    ) -> Vec<IdRangeProduct> {
         // Number of products which have each box, counted when a product
         // has to be built
         let mut uses = Vec::new();
@@ -498,9 +486,9 @@ where
                             .and_then(|product| product.ranges.get_mut(axis))
                             .filter(|source| !source.is_empty());
                         *range = Some(match source {
-                            Some(source) => std::mem::replace(source, T::new()),
+                            Some(source) => std::mem::replace(source, IdRange::new()),
                             None => {
-                                let mut range = T::Builder::default();
+                                let mut range = IdRangeBuilder::default();
                                 for interval in description[1..].chunks_exact(2) {
                                     range.push_range(interval[0], interval[1] - 1);
                                 }
@@ -546,8 +534,8 @@ where
         &self,
         number: usize,
         width: usize,
-        sources: &'a mut [IdRangeProduct<T>],
-    ) -> Option<&'a mut IdRangeProduct<T>> {
+        sources: &'a mut [IdRangeProduct],
+    ) -> Option<&'a mut IdRangeProduct> {
         let source = self.entries[number].source;
         let product = sources
             .get_mut(source as usize)
@@ -566,7 +554,7 @@ where
     }
 
     /// Returns whether `range` is the range that a box has on its first axis
-    fn has_range(&self, number: usize, range: &T) -> bool {
+    fn has_range(&self, number: usize, range: &IdRange) -> bool {
         let description = &self.descriptions[self.start(number)..self.entries[number].end];
         let mut intervals = description[1..].chunks_exact(2);
         let mut same = true;

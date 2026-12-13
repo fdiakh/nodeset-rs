@@ -1,6 +1,4 @@
-use super::{
-    pow10, rank_offset, CachedTranslation, IdRange, IdRangeBuilder, RankRanges, MAX_U32_PAD,
-};
+use super::{pow10, rank_offset, CachedTranslation, RankRanges, MAX_U32_PAD};
 use std::fmt::{self, Display};
 
 /// A 1D set of indexes stored as a sorted list of intervals
@@ -9,16 +7,16 @@ use std::fmt::{self, Display};
 /// number of intervals of contiguous indexes rather than on the number of
 /// indexes.
 #[derive(Debug, Clone, PartialEq, Eq, Default, PartialOrd, Ord)]
-pub struct IdRangeIntervals {
+pub struct IdRange {
     /// Bounds of the intervals in strictly increasing order: the first index
     /// of the first interval, the index following its last one, the first
     /// index of the second interval and so on.
     bounds: Vec<u32>,
 }
 
-/// Accumulates indexes in any order to build an `IdRangeIntervals`
+/// Accumulates indexes in any order to build an `IdRange`
 #[derive(Debug, Clone, Default)]
-pub struct IdRangeIntervalsBuilder {
+pub struct IdRangeBuilder {
     /// Individual indexes in the order they were added
     indexes: Vec<u32>,
     /// Intervals of several indexes in the order they were added, as their
@@ -26,28 +24,28 @@ pub struct IdRangeIntervalsBuilder {
     intervals: Vec<(u32, u32)>,
 }
 
-/// An iterator over the indexes of an `IdRangeIntervals`
+/// An iterator over the indexes of an `IdRange`
 #[derive(Debug, Clone)]
-pub struct IdRangeIntervalsIter<'a> {
+pub struct IdRangeIter<'a> {
     /// Remaining intervals
     intervals: std::slice::ChunksExact<'a, u32>,
     /// Remaining indexes of the current interval
     indexes: std::ops::Range<u32>,
 }
 
-impl IdRange for IdRangeIntervals {
-    type Iter<'a> = IdRangeIntervalsIter<'a>;
-    type Builder = IdRangeIntervalsBuilder;
-
-    fn new() -> Self {
+impl IdRange {
+    /// Returns an empty range
+    pub(crate) fn new() -> Self {
         Self::default()
     }
 
-    fn union(&self, other: &Self) -> Self {
+    /// Returns the ids which are in either range
+    pub(crate) fn union(&self, other: &Self) -> Self {
         self.combine(other, |a, b| a || b)
     }
 
-    fn union_with(&mut self, other: &Self) {
+    /// Adds the ids of `other` to this range
+    pub(crate) fn union_with(&mut self, other: &Self) {
         let [start, end] = other.bounds[..] else {
             *self = self.union(other);
             return;
@@ -71,88 +69,61 @@ impl IdRange for IdRangeIntervals {
         self.bounds.splice(first..last, merged);
     }
 
-    fn intersection(&self, other: &Self) -> Self {
+    /// Returns the ids which are in both ranges
+    pub(crate) fn intersection(&self, other: &Self) -> Self {
         self.combine(other, |a, b| a && b)
     }
 
-    fn difference(&self, other: &Self) -> Self {
+    /// Returns the ids of this range which are not in `other`
+    pub(crate) fn difference(&self, other: &Self) -> Self {
         self.combine(other, |a, b| a && !b)
     }
 
-    fn symmetric_difference(&self, other: &Self) -> Self {
+    /// Returns the ids which are in either range but not in both
+    pub(crate) fn symmetric_difference(&self, other: &Self) -> Self {
         self.combine(other, |a, b| a != b)
     }
 
-    fn is_disjoint(&self, other: &Self) -> bool {
-        let (mut a, mut b) = (self.intervals(), other.intervals());
-        let (mut x, mut y) = (a.next(), b.next());
-
-        while let (Some(ia), Some(ib)) = (x, y) {
-            if ia[1] <= ib[0] {
-                x = a.next();
-            } else if ib[1] <= ia[0] {
-                y = b.next();
-            } else {
-                return false;
-            }
-        }
-
-        true
-    }
-
-    fn is_subset(&self, other: &Self) -> bool {
-        let mut b = other.intervals();
-        let mut y = b.next();
-
-        for ia in self.intervals() {
-            while y.is_some_and(|ib| ib[1] <= ia[0]) {
-                y = b.next();
-            }
-            if !y.is_some_and(|ib| ib[0] <= ia[0] && ia[1] <= ib[1]) {
-                return false;
-            }
-        }
-
-        true
-    }
-
-    fn contains(&self, id: u32) -> bool {
-        self.bounds.partition_point(|&bound| bound <= id) % 2 == 1
-    }
-
-    fn iter(&self) -> Self::Iter<'_> {
-        IdRangeIntervalsIter {
+    /// Returns an iterator over the ids of the range in increasing order
+    pub(crate) fn iter(&self) -> IdRangeIter<'_> {
+        IdRangeIter {
             intervals: self.intervals(),
             indexes: 0..0,
         }
     }
 
-    fn first(&self) -> Option<u32> {
+    /// Returns the lowest id of the range
+    pub(crate) fn first(&self) -> Option<u32> {
         self.bounds.first().copied()
     }
 
-    fn last(&self) -> Option<u32> {
+    /// Returns the highest id of the range
+    pub(crate) fn last(&self) -> Option<u32> {
         self.bounds.last().map(|end| end - 1)
     }
 
-    fn for_each_interval(&self, mut visit: impl FnMut(u32, u32)) {
+    /// Calls `visit` with the first and last ids of each interval of
+    /// contiguous ids of the range, in increasing order
+    pub(crate) fn for_each_interval(&self, mut visit: impl FnMut(u32, u32)) {
         for interval in self.intervals() {
             visit(interval[0], interval[1] - 1);
         }
     }
 
-    fn is_empty(&self) -> bool {
+    /// Returns whether the range is empty
+    pub(crate) fn is_empty(&self) -> bool {
         self.bounds.is_empty()
     }
 
-    fn len(&self) -> usize {
+    /// Returns the number of ids in the range
+    pub(crate) fn len(&self) -> usize {
         self.intervals()
             .map(|interval| (interval[1] - interval[0]) as usize)
             .sum()
     }
 }
 
-impl Iterator for IdRangeIntervalsIter<'_> {
+impl Iterator for IdRangeIter<'_> {
     type Item = u32;
 
     fn next(&mut self) -> Option<Self::Item> {
@@ -166,14 +137,14 @@ impl Iterator for IdRangeIntervalsIter<'_> {
     }
 }
 
-impl IdRangeBuilder for IdRangeIntervalsBuilder {
-    type Range = IdRangeIntervals;
-
-    fn push(&mut self, id: u32) {
+impl IdRangeBuilder {
+    /// Adds an id
+    pub(crate) fn push(&mut self, id: u32) {
         self.indexes.push(id);
     }
 
-    fn push_range(&mut self, first: u32, last: u32) {
+    /// Adds the ids from `first` to `last`
+    pub(crate) fn push_range(&mut self, first: u32, last: u32) {
         if first == last {
             self.indexes.push(first);
         } else {
@@ -181,7 +152,8 @@ impl IdRangeBuilder for IdRangeIntervalsBuilder {
         }
     }
 
-    fn push_idrs(&mut self, ranges: impl RankRanges) {
+    /// Adds intervals of ranks
+    pub(crate) fn push_idrs(&mut self, ranges: impl RankRanges) {
         for (start, end, step) in ranges.rank_ranges() {
             if start == end {
                 self.indexes.push(start);
@@ -195,7 +167,8 @@ impl IdRangeBuilder for IdRangeIntervalsBuilder {
         }
     }
 
-    fn extend(&mut self, range: &Self::Range) {
+    /// Adds the ids of a range
+    pub(crate) fn extend(&mut self, range: &IdRange) {
         for interval in range.intervals() {
             if interval[1] - interval[0] == 1 {
                 self.indexes.push(interval[0]);
@@ -205,18 +178,19 @@ impl IdRangeBuilder for IdRangeIntervalsBuilder {
         }
     }
 
-    fn build(mut self) -> Self::Range {
+    /// Returns the range made of all the ids which were added
+    pub(crate) fn build(mut self) -> IdRange {
         self.indexes.sort_unstable();
         self.intervals.sort_unstable();
 
-        let from_indexes = IdRangeIntervals {
+        let from_indexes = IdRange {
             bounds: coalesce_indexes(&self.indexes),
         };
         if self.intervals.is_empty() {
             return from_indexes;
         }
 
-        let from_intervals = IdRangeIntervals {
+        let from_intervals = IdRange {
             bounds: coalesce(self.intervals.iter().copied()),
         };
         if from_indexes.is_empty() {
@@ -227,7 +201,7 @@ impl IdRangeBuilder for IdRangeIntervalsBuilder {
     }
 }
 
-impl From<u32> for IdRangeIntervals {
+impl From<u32> for IdRange {
     fn from(index: u32) -> Self {
         Self {
             bounds: vec![index, following(index)],
@@ -235,9 +209,9 @@ impl From<u32> for IdRangeIntervals {
     }
 }
 
-impl From<Vec<u32>> for IdRangeIntervals {
+impl From<Vec<u32>> for IdRange {
     fn from(indexes: Vec<u32>) -> Self {
-        IdRangeIntervalsBuilder {
+        IdRangeBuilder {
             indexes,
             intervals: Vec::new(),
         }
@@ -245,7 +219,7 @@ impl From<Vec<u32>> for IdRangeIntervals {
     }
 }
 
-impl Display for IdRangeIntervals {
+impl Display for IdRange {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         let brackets = !f.alternate() && (self.bounds.len() > 2 || self.len() > 1);
         if brackets {
@@ -277,7 +251,7 @@ impl Display for IdRangeIntervals {
     }
 }
 
-impl IdRangeIntervals {
+impl IdRange {
     /// Returns the set of indexes that `keep` selects depending on whether
     /// they belong to `self` and to `other`
     ///
@@ -487,8 +461,8 @@ mod tests {
     }
 
     /// Builds a set from intervals given by their first and last indexes
-    fn set(intervals: &[(u32, u32)]) -> IdRangeIntervals {
-        let mut builder = IdRangeIntervalsBuilder::default();
+    fn set(intervals: &[(u32, u32)]) -> IdRange {
+        let mut builder = IdRangeBuilder::default();
         builder.push_idrs(Ranks(
             intervals
                 .iter()
@@ -499,7 +473,7 @@ mod tests {
     }
 
     /// Returns the first and last indexes of the intervals of a set
-    fn intervals(range: &IdRangeIntervals) -> Vec<(u32, u32)> {
+    fn intervals(range: &IdRange) -> Vec<(u32, u32)> {
         range
             .intervals()
             .map(|interval| (interval[0], interval[1] - 1))
@@ -523,7 +497,7 @@ mod tests {
 
     #[test]
     fn test_builder_step() {
-        let mut builder = IdRangeIntervalsBuilder::default();
+        let mut builder = IdRangeBuilder::default();
         builder.push_idrs(Ranks(vec![(0, 5, 2), (10, 12, 1)]));
         assert_eq!(
             intervals(&builder.build()),
@@ -533,7 +507,7 @@ mod tests {
 
     #[test]
     fn test_builder_extend() {
-        let mut builder = IdRangeIntervalsBuilder::default();
+        let mut builder = IdRangeBuilder::default();
         builder.extend(&set(&[(5, 9), (20, 20)]));
         builder.extend(&set(&[(0, 4), (21, 21)]));
         assert_eq!(intervals(&builder.build()), vec![(0, 9), (20, 21)]);
@@ -541,9 +515,9 @@ mod tests {
 
     #[test]
     fn test_from() {
-        assert_eq!(intervals(&IdRangeIntervals::from(7)), vec![(7, 7)]);
+        assert_eq!(intervals(&IdRange::from(7)), vec![(7, 7)]);
         assert_eq!(
-            intervals(&IdRangeIntervals::from(vec![5, 1, 2, 5, 3, 9])),
+            intervals(&IdRange::from(vec![5, 1, 2, 5, 3, 9])),
             vec![(1, 3), (5, 5), (9, 9)]
         );
     }
@@ -566,7 +540,7 @@ mod tests {
     #[test]
     fn test_operations_empty() {
         let a = set(&[(0, 9), (20, 29)]);
-        let empty = IdRangeIntervals::new();
+        let empty = IdRange::new();
 
         assert_eq!(a.union(&empty), a);
         assert_eq!(empty.union(&a), a);
@@ -580,7 +554,7 @@ mod tests {
     #[test]
     fn test_operations_identical() {
         let a = set(&[(0, 9), (20, 29)]);
-        let empty = IdRangeIntervals::new();
+        let empty = IdRange::new();
 
         assert_eq!(a.union(&a), a);
         assert_eq!(a.intersection(&a), a);
@@ -623,27 +597,11 @@ mod tests {
             assert_eq!(intervals(&range), expected);
         }
 
-        let mut range = IdRangeIntervals::new();
+        let mut range = IdRange::new();
         range.union_with(&set(&[(3, 3)]));
         range.union_with(&set(&[(0, 1), (5, 6)]));
-        range.union_with(&IdRangeIntervals::new());
+        range.union_with(&IdRange::new());
         assert_eq!(intervals(&range), vec![(0, 1), (3, 3), (5, 6)]);
-    }
-
-    #[test]
-    fn test_predicates() {
-        let a = set(&[(0, 9), (20, 29)]);
-
-        assert!(a.is_disjoint(&set(&[(10, 19), (30, 30)])));
-        assert!(!a.is_disjoint(&set(&[(10, 20)])));
-        assert!(a.is_disjoint(&IdRangeIntervals::new()));
-
-        assert!(set(&[(2, 3), (20, 29)]).is_subset(&a));
-        assert!(a.is_subset(&a));
-        assert!(IdRangeIntervals::new().is_subset(&a));
-        assert!(!set(&[(8, 10)]).is_subset(&a));
-        assert!(!set(&[(9, 20)]).is_subset(&a));
-        assert!(!a.is_subset(&IdRangeIntervals::new()));
     }
 
     #[test]
@@ -655,15 +613,11 @@ mod tests {
         assert_eq!(a.first(), Some(3));
         assert_eq!(a.last(), Some(21));
         assert!(!a.is_empty());
-        for (id, expected) in [(2, false), (3, true), (5, true), (6, false), (21, true)] {
-            assert_eq!(a.contains(id), expected);
-        }
 
-        let empty = IdRangeIntervals::new();
+        let empty = IdRange::new();
         assert_eq!(empty.first(), None);
         assert_eq!(empty.last(), None);
         assert_eq!(empty.len(), 0);
         assert!(empty.is_empty());
-        assert!(!empty.contains(0));
     }
 }

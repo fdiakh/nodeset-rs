@@ -1,7 +1,6 @@
 //! Property tests comparing node sets with a model made of a set of names
 
-use crate::idrange::IdRange;
-use crate::{IdRangeIntervals, NodeSet, NodeSetBuilder};
+use crate::{NodeSet, NodeSetBuilder};
 use proptest::prelude::*;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -24,10 +23,7 @@ enum Operation {
 
 impl Operation {
     /// Applies the operation to node sets
-    fn apply<T>(self, a: &NodeSet<T>, b: &NodeSet<T>) -> NodeSet<T>
-    where
-        T: IdRange,
-    {
+    fn apply(self, a: &NodeSet, b: &NodeSet) -> NodeSet {
         match self {
             Operation::Union => a.union(b),
             Operation::Intersection => a.intersection(b),
@@ -80,10 +76,7 @@ fn names() -> impl Strategy<Value = Vec<String>> {
 }
 
 /// Parses a list of names into a node set
-fn parse<T>(names: &[String]) -> NodeSet<T>
-where
-    T: IdRange,
-{
+fn parse(names: &[String]) -> NodeSet {
     names
         .join(",")
         .parse()
@@ -91,10 +84,7 @@ where
 }
 
 /// Checks that a node set holds exactly the names of the model
-fn check_same_names<T>(ns: &NodeSet<T>, model: &BTreeSet<String>) -> Result<(), TestCaseError>
-where
-    T: IdRange,
-{
+fn check_same_names(ns: &NodeSet, model: &BTreeSet<String>) -> Result<(), TestCaseError> {
     let listed: Vec<String> = ns.iter().collect();
 
     let mut nodes = ns.iter();
@@ -114,17 +104,14 @@ where
 
 /// Checks that parsing names and parsing the result of their folding give the
 /// same set
-fn check_round_trip<T>(names: &[String]) -> Result<(), TestCaseError>
-where
-    T: IdRange,
-{
+fn check_round_trip(names: &[String]) -> Result<(), TestCaseError> {
     let model: BTreeSet<String> = names.iter().cloned().collect();
 
-    let ns = parse::<T>(names);
+    let ns = parse(names);
     check_same_names(&ns, &model)?;
 
     let folded = ns.to_string();
-    let reparsed = folded.parse::<NodeSet<T>>();
+    let reparsed = folded.parse::<NodeSet>();
     prop_assert!(reparsed.is_ok(), "cannot parse {}", folded);
     let reparsed = reparsed.expect("result should have been checked");
     check_same_names(&reparsed, &model)?;
@@ -135,13 +122,10 @@ where
 
 /// Checks that set operations give the same result as on sets of names, both
 /// through methods and through operators in an expression
-fn check_operations<T>(a: &[String], b: &[String]) -> Result<(), TestCaseError>
-where
-    T: IdRange,
-{
+fn check_operations(a: &[String], b: &[String]) -> Result<(), TestCaseError> {
     let (model_a, model_b): (BTreeSet<String>, BTreeSet<String>) =
         (a.iter().cloned().collect(), b.iter().cloned().collect());
-    let (ns_a, ns_b) = (parse::<T>(a), parse::<T>(b));
+    let (ns_a, ns_b) = (parse(a), parse(b));
 
     for (operator, operation) in OPERATIONS {
         let model = operation.apply_to_model(&model_a, &model_b);
@@ -149,7 +133,7 @@ where
         check_same_names(&operation.apply(&ns_a, &ns_b), &model)?;
 
         let expression = format!("({}) {operator} ({})", a.join(","), b.join(" "));
-        let ns = expression.parse::<NodeSet<T>>();
+        let ns = expression.parse::<NodeSet>();
         prop_assert!(ns.is_ok(), "cannot parse {}", expression);
         check_same_names(&ns.expect("result should have been checked"), &model)?;
     }
@@ -159,20 +143,17 @@ where
 
 /// Checks that adding names in batches, to a builder or to a set, gives the
 /// same set as parsing them all at once
-fn check_batches<T>(names: &[String], batch_size: usize) -> Result<(), TestCaseError>
-where
-    T: IdRange,
-{
+fn check_batches(names: &[String], batch_size: usize) -> Result<(), TestCaseError> {
     let model: BTreeSet<String> = names.iter().cloned().collect();
-    let expected = parse::<T>(names);
+    let expected = parse(names);
 
-    let mut builder = NodeSetBuilder::<T>::default();
-    let mut inserted = NodeSet::<T>::default();
+    let mut builder = NodeSetBuilder::default();
+    let mut inserted = NodeSet::default();
     for (i, batch) in names.chunks(batch_size).enumerate() {
         if i % 2 == 0 {
             prop_assert!(builder.push(&batch.join(",")).is_ok());
         } else {
-            builder.extend(&parse::<T>(batch));
+            builder.extend(&parse(batch));
         }
         if i % 3 == 2 {
             builder = builder.into_nodeset().into_builder();
@@ -312,10 +293,7 @@ fn display_products(products: &BTreeSet<Product>) -> String {
 
 /// Checks that boxes are folded as their nodes folded one by one, whether
 /// they are given as boxes or as names of nodes in a random order
-fn check_fold<T>(boxes: &[NodeBox], seed: u64) -> Result<(), TestCaseError>
-where
-    T: IdRange,
-{
+fn check_fold(boxes: &[NodeBox], seed: u64) -> Result<(), TestCaseError> {
     let nodes = nodes_of(boxes);
     let expected = display_products(&fold_nodes(&nodes));
 
@@ -330,7 +308,7 @@ where
         })
         .collect::<Vec<_>>()
         .join(",");
-    let from_boxes = expression.parse::<NodeSet<T>>();
+    let from_boxes = expression.parse::<NodeSet>();
     prop_assert!(from_boxes.is_ok(), "cannot parse {}", expression);
     let from_boxes = from_boxes.expect("result should have been checked");
     prop_assert_eq!(&from_boxes.to_string(), &expected);
@@ -351,7 +329,7 @@ where
         state ^= state << 17;
         names.swap(i, (state % (i as u64 + 1)) as usize);
     }
-    let from_names = parse::<T>(&names);
+    let from_names = parse(&names);
     prop_assert_eq!(&from_names.to_string(), &expected);
     prop_assert_eq!(&from_names, &from_boxes);
 
@@ -361,21 +339,21 @@ where
 proptest! {
     #[test]
     fn folding_round_trips(names in names()) {
-        check_round_trip::<IdRangeIntervals>(&names)?;
+        check_round_trip(&names)?;
     }
 
     #[test]
     fn operations_match_model(a in names(), b in names()) {
-        check_operations::<IdRangeIntervals>(&a, &b)?;
+        check_operations(&a, &b)?;
     }
 
     #[test]
     fn batches_match_model(names in names(), batch_size in 1usize..8) {
-        check_batches::<IdRangeIntervals>(&names, batch_size)?;
+        check_batches(&names, batch_size)?;
     }
 
     #[test]
     fn boxes_fold_as_their_nodes(boxes in boxes(), seed in any::<u64>()) {
-        check_fold::<IdRangeIntervals>(&boxes, seed)?;
+        check_fold(&boxes, seed)?;
     }
 }
