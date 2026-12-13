@@ -69,10 +69,10 @@ impl Resolver {
             }
         }
 
-        if let Some(cfg_dir) = cfg_dir {
-            if let Some(cfg_dir) = cfg_dir.to_str() {
-                group_config.set_cfgdir(cfg_dir)?;
-            }
+        if let Some(cfg_dir) = cfg_dir
+            && let Some(cfg_dir) = cfg_dir.to_str()
+        {
+            group_config.set_cfgdir(cfg_dir)?;
         }
 
         Resolver::from_dynamic_config(group_config)

@@ -101,11 +101,11 @@ impl<'a> Parser<'a> {
         let mut missing_op = false;
 
         let missing_term = loop {
-            if let (Some(union), Some(',' | ' ')) = (&mut union, op) {
-                if let Some(after_name) = Self::add_plain_name(rest, union, false) {
-                    (rest, op) = opt(Self::op).parse(after_name)?;
-                    continue;
-                }
+            if let (Some(union), Some(',' | ' ')) = (&mut union, op)
+                && let Some(after_name) = Self::add_plain_name(rest, union, false)
+            {
+                (rest, op) = opt(Self::op).parse(after_name)?;
+                continue;
             }
 
             let (after_term, term) = match self.term(rest) {
