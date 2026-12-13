@@ -3,6 +3,7 @@ mod fold;
 mod idset;
 mod nodeset;
 mod parsers;
+mod products;
 #[cfg(test)]
 mod proptests;
 

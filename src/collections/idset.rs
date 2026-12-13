@@ -2,8 +2,9 @@ use crate::idrange::IdRange;
 use itertools::Itertools;
 use std::fmt::{self, Debug, Display};
 
-use super::fold::{fold_products, fold_rows, Row};
+use super::fold::Row;
 use super::nodeset::NodeSetDimensions;
+use super::products::Products;
 
 /// A product of IdRanges over multiple dimensions
 #[derive(Debug, Clone, Eq, PartialEq, Default)]
@@ -52,10 +53,6 @@ where
         products
     }
 
-    fn iter(&self) -> std::slice::Iter<'_, T> {
-        self.ranges.iter()
-    }
-
     fn len(&self) -> usize {
         self.ranges.iter().map(|r| r.len()).product()
     }
@@ -73,24 +70,11 @@ where
 /// A set of n-dimensional IDs
 ///
 /// Represented internally as a list of products of ranges of ids
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct IdSet<T> {
     /// Products of ranges which hold the ids of the set
-    products: Vec<IdRangeProduct<T>>,
-    /// Whether `products` are known to be the folded form of the set
-    folded: bool,
+    products: Products<T>,
 }
-
-impl<T> PartialEq for IdSet<T>
-where
-    T: PartialEq,
-{
-    fn eq(&self, other: &Self) -> bool {
-        self.products == other.products
-    }
-}
-
-impl<T> Eq for IdSet<T> where T: Eq {}
 
 impl<T> Default for IdSet<T>
 where
@@ -106,7 +90,7 @@ where
     T: Display,
 {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        f.write_str(&self.products.iter().join(","))
+        f.write_str(&self.products.as_slice().iter().join(","))
     }
 }
 
@@ -116,7 +100,7 @@ where
 {
     pub(crate) fn fmt_dims(&self, f: &mut fmt::Formatter, dims: &NodeSetDimensions) -> fmt::Result {
         let mut first = true;
-        for p in &self.products {
+        for p in self.products() {
             if !first {
                 f.write_str(",")?;
             }
@@ -129,27 +113,21 @@ where
 
     /// Returns the products of ranges which hold the ids of the set
     pub(crate) fn products(&self) -> &[IdRangeProduct<T>] {
-        &self.products
+        self.products.as_slice()
     }
 
     /// Adds the ids of a product of ranges
     pub(crate) fn push(&mut self, product: IdRangeProduct<T>) {
-        self.folded = self.products.is_empty();
         self.products.push(product);
     }
 
     /// Adds the ids of `other`
     pub fn extend(&mut self, other: &Self) {
-        self.folded = if self.products.is_empty() {
-            other.folded
-        } else {
-            self.folded && other.products.is_empty()
-        };
-        self.products.extend(other.products.iter().cloned());
+        self.products.extend(&other.products);
     }
 
     pub fn len(&self) -> usize {
-        self.products.iter().map(|x| x.len()).sum()
+        self.products().iter().map(|x| x.len()).sum()
     }
 
     /// Folds the set into products which hold each of its nodes once
@@ -157,45 +135,16 @@ where
     /// The resulting products and their order only depend on the nodes of
     /// the set, not on the products they were given as.
     pub fn fold(&mut self) -> &mut Self {
-        if !self.folded {
-            self.products = fold_products(std::mem::take(&mut self.products));
-            self.sort();
-            self.folded = true;
-        }
+        self.products.fold();
 
         self
     }
 
-    /// Sorts products by their first ids on each axis
-    fn sort(&mut self) {
-        self.products.sort_unstable_by(|a, b| {
-            for (ai, bi) in a.iter().zip(b.iter()) {
-                let ai0 = ai.first();
-                let bi0 = bi.first();
-
-                match ai0.cmp(&bi0) {
-                    std::cmp::Ordering::Less => return std::cmp::Ordering::Less,
-                    std::cmp::Ordering::Greater => return std::cmp::Ordering::Greater,
-                    _ => continue,
-                }
-            }
-
-            // Products which start with the same ids are ordered by all
-            // their ids so that the result does not depend on their initial
-            // order
-            a.iter()
-                .zip(b.iter())
-                .map(|(ai, bi)| ai.iter().cmp(bi.iter()))
-                .find(|ordering| ordering.is_ne())
-                .unwrap_or(std::cmp::Ordering::Equal)
-        });
-    }
-
     pub fn difference(&self, other: &Self) -> Option<Self> {
         let mut products = Vec::<IdRangeProduct<T>>::new();
-        for sidpr in self.products.iter() {
+        for sidpr in self.products() {
             let mut nidpr = vec![sidpr.clone()];
-            for oidpr in other.products.iter() {
+            for oidpr in other.products() {
                 nidpr = nidpr.iter().flat_map(|pr| pr.difference(oidpr)).collect();
             }
             products.extend(nidpr)
@@ -209,11 +158,7 @@ where
 
     pub fn intersection(&self, other: &Self) -> Option<Self> {
         let mut products = Vec::<IdRangeProduct<T>>::new();
-        for (sidpr, oidpr) in self
-            .products
-            .iter()
-            .cartesian_product(other.products.iter())
-        {
+        for (sidpr, oidpr) in self.products().iter().cartesian_product(other.products()) {
             if let Some(idpr) = sidpr.intersection(oidpr) {
                 products.push(idpr)
             }
@@ -229,9 +174,9 @@ where
         let intersection = self.intersection(other);
 
         let Some(intersection) = intersection else {
-            let mut result = self.products.clone();
-            result.extend(other.products.iter().cloned());
-            return Some(Self::from_products(result));
+            let mut union = self.clone();
+            union.extend(other);
+            return Some(union);
         };
 
         let ns = self.difference(&intersection);
@@ -249,7 +194,9 @@ where
     }
 
     pub fn new() -> Self {
-        Self::from_products(Vec::new())
+        IdSet {
+            products: Products::new(),
+        }
     }
 
     /// Returns the folded set of the nodes whose ids have the ranks of
@@ -258,20 +205,15 @@ where
     /// `width` is the number of ids of each node. `rows` are sorted and
     /// their duplicates removed; they must not be empty.
     pub(crate) fn from_rows(rows: &mut Vec<Row>, width: usize) -> Self {
-        let mut set = IdSet {
-            products: fold_rows(rows, width),
-            folded: true,
-        };
-        set.sort();
-
-        set
+        IdSet {
+            products: Products::from_rows(rows, width),
+        }
     }
 
     /// Returns the set of the ids of products of ranges
     fn from_products(products: Vec<IdRangeProduct<T>>) -> Self {
         IdSet {
-            folded: products.len() < 2,
-            products,
+            products: Products::from_unfolded(products),
         }
     }
 }
@@ -292,19 +234,22 @@ mod tests {
         })
     }
 
+    /// Returns products given by the bounds of their ranges
+    fn products(products: &[&[(u32, u32)]]) -> Vec<IdRangeProduct<IdRangeList>> {
+        products
+            .iter()
+            .map(|ranges| IdRangeProduct {
+                ranges: ranges
+                    .iter()
+                    .map(|&(start, end)| range(start, end))
+                    .collect(),
+            })
+            .collect()
+    }
+
     /// Returns a set made of products given by the bounds of their ranges
-    fn idset(products: &[&[(u32, u32)]]) -> IdSet<IdRangeList> {
-        IdSet::from_products(
-            products
-                .iter()
-                .map(|ranges| IdRangeProduct {
-                    ranges: ranges
-                        .iter()
-                        .map(|&(start, end)| range(start, end))
-                        .collect(),
-                })
-                .collect(),
-        )
+    fn idset(bounds: &[&[(u32, u32)]]) -> IdSet<IdRangeList> {
+        IdSet::from_products(products(bounds))
     }
 
     #[test]
@@ -318,22 +263,22 @@ mod tests {
 
         let mut set = idset(&[&[(0, 5), (0, 5)], &[(3, 9), (7, 9)]]);
         set.fold();
-        let mut expected = idset(&[&[(0, 2), (0, 5)], &[(3, 5), (0, 5)], &[(6, 9), (7, 9)]]);
-        expected.products[1].ranges[1] = range(0, 5).union(&range(7, 9));
-        assert_eq!(set, expected);
+        let mut expected = products(&[&[(0, 2), (0, 5)], &[(3, 5), (0, 5)], &[(6, 9), (7, 9)]]);
+        expected[1].ranges[1] = range(0, 5).union(&range(7, 9));
+        assert_eq!(set.products(), expected);
     }
 
     #[test]
     fn test_fold_common_axis() {
         let mut set = idset(&[&[(0, 6), (0, 3), (0, 1)], &[(0, 6), (2, 5), (4, 5)]]);
         set.fold();
-        let mut expected = idset(&[
+        let mut expected = products(&[
             &[(0, 6), (0, 1), (0, 1)],
             &[(0, 6), (2, 3), (0, 1)],
             &[(0, 6), (4, 5), (4, 5)],
         ]);
-        expected.products[1].ranges[2] = range(0, 1).union(&range(4, 5));
-        assert_eq!(set, expected);
+        expected[1].ranges[2] = range(0, 1).union(&range(4, 5));
+        assert_eq!(set.products(), expected);
     }
 
     #[test]
@@ -361,9 +306,9 @@ mod tests {
             [2, 6, 0, 0],
             [4, 6, 0, 0],
         ];
-        let mut expected = idset(&[&[(1, 1), (5, 6)], &[(2, 2), (5, 7)]]);
-        expected.products[0].ranges[0] = range(1, 1).union(&range(4, 4));
-        assert_eq!(IdSet::from_rows(&mut rows, 2), expected);
+        let mut expected = products(&[&[(1, 1), (5, 6)], &[(2, 2), (5, 7)]]);
+        expected[0].ranges[0] = range(1, 1).union(&range(4, 4));
+        assert_eq!(IdSet::from_rows(&mut rows, 2).products(), expected);
 
         let mut rows = vec![[3, 1, 9, 0], [3, 2, 9, 0], [4, 1, 9, 0], [4, 2, 9, 0]];
         assert_eq!(
