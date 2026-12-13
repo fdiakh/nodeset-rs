@@ -57,6 +57,7 @@ size_t ns_count(struct NodeSet *nodeset);
  * # Safety
  *
  * `nodeset1` and `nodeset2` must be valid nodesets returned by this library.
+ * They may be the same nodeset.
  *
  * The resulting nodeset must be freed by calling `ns_free_nodeset()`.
  *
@@ -140,6 +141,7 @@ void ns_free_nodeset(struct NodeSet *nodeset);
  * # Safety
  *
  * `nodeset1` and `nodeset2` must be valid nodesets returned by this library.
+ * They may be the same nodeset.
  *
  *  The resulting nodeset must be freed by calling `ns_free_nodeset()`.
  *
@@ -249,6 +251,7 @@ struct NodeSet *ns_parse(const char *nodeset, char **error);
  * # Safety
  *
  * `nodeset1` and `nodeset2` must be valid nodesets returned by this library.
+ * They may be the same nodeset.
  *
  * The resulting nodeset must be freed by calling `ns_free_nodeset()`.
  *
@@ -264,6 +267,7 @@ struct NodeSet *ns_symmetric_difference(struct NodeSet *nodeset1, struct NodeSet
  * # Safety
  *
  * `nodeset1` and `nodeset2` must be valid nodesets returned by this library.
+ * They may be the same nodeset.
  *
  *  The resulting nodeset must be freed by calling `ns_free_nodeset()`.
  *
