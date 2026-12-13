@@ -239,47 +239,61 @@ macro_rules! range_benches {
                 let mut group = c.benchmark_group("arrivals");
                 set_group_parameters(&mut group);
 
-                let names = shuffled((0..5000).map(|i| format!("node{i}")).collect());
-                let name = "5K nodes, 50 folds";
+                let arrivals = [
+                    (
+                        "5K nodes, 50 folds",
+                        shuffled((0..5000).map(|i| format!("node{i}")).collect()),
+                    ),
+                    (
+                        "5K nodes, 50 folds (2d)",
+                        shuffled(
+                            (0..5000)
+                                .map(|i| format!("rack{}node{}", i / 50, i % 50))
+                                .collect(),
+                        ),
+                    ),
+                ];
 
-                group.bench_function(
-                    BenchmarkId::new(format!("{IMPLEMENTATION}/insert"), name),
-                    |b| {
-                        b.iter(|| {
-                            let mut done = Set::default();
-                            let mut folded = 0;
-                            for batch in names.chunks(100) {
-                                for node in batch {
-                                    done.insert(node)
-                                        .expect("benchmark inputs should be valid nodesets");
+                for (name, names) in &arrivals {
+                    group.bench_function(
+                        BenchmarkId::new(format!("{IMPLEMENTATION}/insert"), name),
+                        |b| {
+                            b.iter(|| {
+                                let mut done = Set::default();
+                                let mut folded = 0;
+                                for batch in names.chunks(100) {
+                                    for node in batch {
+                                        done.insert(node)
+                                            .expect("benchmark inputs should be valid nodesets");
+                                    }
+                                    folded += done.to_string().len();
                                 }
-                                folded += done.to_string().len();
-                            }
-                            black_box(folded)
-                        })
-                    },
-                );
+                                black_box(folded)
+                            })
+                        },
+                    );
 
-                group.bench_function(
-                    BenchmarkId::new(format!("{IMPLEMENTATION}/builder"), name),
-                    |b| {
-                        b.iter(|| {
-                            let mut done = Set::default();
-                            let mut folded = 0;
-                            for batch in names.chunks(100) {
-                                let mut builder = done.into_builder();
-                                for node in batch {
-                                    builder
-                                        .push(node)
-                                        .expect("benchmark inputs should be valid nodesets");
+                    group.bench_function(
+                        BenchmarkId::new(format!("{IMPLEMENTATION}/builder"), name),
+                        |b| {
+                            b.iter(|| {
+                                let mut done = Set::default();
+                                let mut folded = 0;
+                                for batch in names.chunks(100) {
+                                    let mut builder = done.into_builder();
+                                    for node in batch {
+                                        builder
+                                            .push(node)
+                                            .expect("benchmark inputs should be valid nodesets");
+                                    }
+                                    done = builder.into_nodeset();
+                                    folded += done.to_string().len();
                                 }
-                                done = builder.into_nodeset();
-                                folded += done.to_string().len();
-                            }
-                            black_box(folded)
-                        })
-                    },
-                );
+                                black_box(folded)
+                            })
+                        },
+                    );
+                }
 
                 group.finish();
             }
