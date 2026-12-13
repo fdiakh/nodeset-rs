@@ -6,7 +6,7 @@ use std::os::raw::c_char;
 
 const DEFAULT_ERROR: &str = "Unknown error";
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 /// Initialize the group resolver with default settings
 ///
 /// `init_default_resolver()` initializes the group resolver based on
@@ -45,7 +45,7 @@ pub unsafe extern "C" fn init_default_resolver(error: *mut *mut c_char) -> c_int
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 /// Parse a nodeset
 ///
 /// `ns_parse()` parses the nodeset expression passed in `nodeset` and returns a
@@ -71,13 +71,13 @@ pub unsafe extern "C" fn ns_parse(nodeset: *const c_char, error: *mut *mut c_cha
     match res {
         Ok(res) => res,
         Err(e) => {
-            ffi_error(e, error);
+            unsafe { ffi_error(e, error) };
             std::ptr::null_mut()
         }
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 /// Expand a nodeset into a list of nodes
 ///
 /// `ns_list()` parses the nodeset expression passed in `nodeset` and sets
@@ -122,7 +122,7 @@ pub unsafe extern "C" fn ns_list(
         Ok(_) => {
             unsafe { *len = c_nodes.len() }
             let c_nodes = c_nodes.into_boxed_slice();
-            *nodes = Box::into_raw(c_nodes) as *mut *mut c_char;
+            unsafe { *nodes = Box::into_raw(c_nodes) as *mut *mut c_char }
             0
         }
         Err(e) => {
@@ -131,14 +131,14 @@ pub unsafe extern "C" fn ns_list(
                     let _ = CString::from_raw(node);
                 };
             }
-            ffi_error(e, error);
+            unsafe { ffi_error(e, error) };
 
             1
         }
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 /// Compute a folded representation of a nodeset
 ///
 /// `ns_fold()` returns a string containing the folded representation of the
@@ -160,13 +160,13 @@ pub unsafe extern "C" fn ns_fold(nodeset: *mut NodeSet, error: *mut *mut c_char)
     match res {
         Ok(res) => res.into_raw(),
         Err(e) => {
-            ffi_error(e, error);
+            unsafe { ffi_error(e, error) };
             std::ptr::null_mut()
         }
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 /// Count the number of nodes in a nodeset
 ///
 /// # Safety
@@ -181,7 +181,7 @@ pub unsafe extern "C" fn ns_count(nodeset: *mut NodeSet) -> usize {
     res
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 /// Compute the intersection of two nodesets
 ///
 /// `ns_intersection()` returns a new nodeset containing nodes that are in both
@@ -205,7 +205,7 @@ pub unsafe extern "C" fn ns_intersection(
     Box::into_raw(Box::new(res))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 /// Compute the union of two nodesets
 ///
 /// `ns_union()` returns a new nodeset containing nodes that are in either
@@ -226,7 +226,7 @@ pub unsafe extern "C" fn ns_union(nodeset1: *mut NodeSet, nodeset2: *mut NodeSet
     Box::into_raw(Box::new(res))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 /// Compute the symmetric difference of two nodesets
 ///
 /// `ns_symmetric_difference()` returns a new nodeset containing nodes that are in either
@@ -250,7 +250,7 @@ pub unsafe extern "C" fn ns_symmetric_difference(
     Box::into_raw(Box::new(res))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 /// Compute the difference of two nodesets
 ///
 /// `ns_difference()` returns a new nodeset containing nodes that are in `nodeset1` but
@@ -296,7 +296,7 @@ impl<'a> NodeSetIter<'a> {
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 /// Create an iterator over the nodes in a nodeset.
 ///
 /// `ns_iter()` returns a newly allocated iterator iterator over the nodes in
@@ -309,13 +309,13 @@ impl<'a> NodeSetIter<'a> {
 ///
 pub unsafe extern "C" fn ns_iter(nodeset: *mut NodeSet) -> *mut NodeSetIter<'static> {
     let nodeset = unsafe { Box::from_raw(nodeset) };
-    let new_iter = NodeSetIter::new(&nodeset);
+    let new_iter = unsafe { NodeSetIter::new(&nodeset) };
     let _ = Box::into_raw(nodeset);
 
     Box::into_raw(Box::new(new_iter))
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 /// Get the next node from an iterator
 ///
 /// `ns_iter_next()` returns the name of the next node yielded by the iterator
@@ -360,13 +360,13 @@ pub unsafe extern "C" fn ns_iter_next(
     match res {
         Ok(res) => res.unwrap_or(std::ptr::null_mut()),
         Err(e) => {
-            ffi_error(e, error);
+            unsafe { ffi_error(e, error) };
             std::ptr::null_mut()
         }
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 /// Returns whether the iterator has encountered an error
 ///
 /// `ns_iter_status()` returns -1 if the iterator has failed, 0 otherwise.
@@ -396,7 +396,7 @@ unsafe fn ffi_error(rust_error: impl std::fmt::Debug, c_error: *mut *mut c_char)
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 /// Free a nodeset returned by `ns_parse()`
 ///
 /// # Safety
@@ -409,7 +409,7 @@ pub unsafe extern "C" fn ns_free_nodeset(nodeset: *mut NodeSet) {
     };
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 /// Free a node array returned by `ns_list()`
 ///
 /// # Safety
@@ -418,14 +418,14 @@ pub unsafe extern "C" fn ns_free_nodeset(nodeset: *mut NodeSet) {
 /// content must not have been modified
 ///
 pub unsafe extern "C" fn ns_free_node_list(nodes: *mut *mut c_char, len: usize) {
-    for node in Vec::from_raw_parts(nodes, len, len) {
+    for node in unsafe { Vec::from_raw_parts(nodes, len, len) } {
         unsafe {
             let _ = CString::from_raw(node);
         };
     }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 /// Free an error string returned by any function in this library
 ///
 /// # Safety
@@ -441,7 +441,7 @@ pub unsafe extern "C" fn ns_free_error(error: *mut c_char) {
     };
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 /// Free a node string returned by any function in this library
 ///
 /// # Safety
@@ -455,7 +455,7 @@ pub unsafe extern "C" fn ns_free_node(node: *mut c_char) {
     };
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 /// Free an iterator returned by `ns_iter()`
 ///
 /// # Safety

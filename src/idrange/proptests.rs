@@ -19,7 +19,7 @@ impl RankRanges for Ranks {
 
 impl Ranks {
     /// Returns the ranks of the interval
-    fn iter(&self) -> impl Iterator<Item = u32> {
+    fn iter(&self) -> impl Iterator<Item = u32> + use<> {
         (self.0..=self.1).step_by(self.2 as usize)
     }
 }

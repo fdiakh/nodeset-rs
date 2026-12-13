@@ -353,7 +353,7 @@ impl MainGroupConfig {
     /// Merge settings for another group configuration file into this one
     fn merge(&mut self, other: Self) {
         match (&mut self.config, other.config) {
-            (Some(ref mut main), Some(other_main)) => main.merge(other_main),
+            (Some(main), Some(other_main)) => main.merge(other_main),
             (None, Some(other_main)) => self.config = Some(other_main),
             _ => (),
         }
