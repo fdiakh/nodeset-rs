@@ -89,17 +89,14 @@ impl<'a> Parser<'a> {
     where
         T: IdRange,
     {
-        let mut ns = all_consuming(|i| self.expr(i))
+        all_consuming(|i| self.expr(i))
             .parse(i)
             .map(|r| r.1)
             .map_err(|e| match e {
                 nom::Err::Error(e) => NodeSetParseError::from(e),
                 nom::Err::Failure(e) => NodeSetParseError::from(e),
                 _ => panic!("unreachable"),
-            })?;
-
-        ns.fold();
-        Ok(ns)
+            })
     }
 
     fn expr<T>(self, i: &str) -> IResult<&str, NodeSet<T>, CustomError<&str>>
@@ -399,10 +396,10 @@ impl<'a> Parser<'a> {
                     )),
                     |(sources, groups)| -> Result<NodeSet<T>, NodeSetParseError> {
                         let Some(resolver) = self.resolver else {
-                            return Ok(NodeSet::lazy());
+                            return Ok(NodeSet::default());
                         };
 
-                        let mut union = NodeSetBuilder::from(NodeSet::lazy());
+                        let mut union = NodeSetBuilder::default();
 
                         #[auto_enum(Iterator)]
                         let sources = match &sources {
@@ -589,7 +586,7 @@ where
     fn into_builder(self) -> NodeSetBuilder<T> {
         match self {
             Term::Names(names) => {
-                let mut builder = NodeSetBuilder::from(NodeSet::lazy());
+                let mut builder = NodeSetBuilder::default();
                 names.add_to(&mut builder);
                 builder
             }
@@ -597,7 +594,7 @@ where
         }
     }
 
-    /// Returns the nodes of the term as a lazy set
+    /// Returns the nodes of the term
     fn into_nodeset(self) -> NodeSet<T> {
         match self {
             Term::Names(names) => names.into_nodeset(),
@@ -677,12 +674,12 @@ impl Names<'_> {
         Some(row)
     }
 
-    /// Returns the nodes as a lazy set
+    /// Returns the nodes
     fn into_nodeset<T>(self) -> NodeSet<T>
     where
         T: IdRange,
     {
-        let mut builder = NodeSetBuilder::from(NodeSet::lazy());
+        let mut builder = NodeSetBuilder::default();
         self.add_to(&mut builder);
         builder.into_nodeset()
     }

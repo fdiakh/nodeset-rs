@@ -29,7 +29,6 @@ use std::fmt;
 #[derive(Debug, Clone, Eq, PartialEq)]
 pub struct NodeSet<T = crate::IdRangeList> {
     pub(crate) bases: BTreeMap<NodeSetDimensions, IdSetKind<T>>,
-    lazy: bool,
 }
 
 #[derive(Debug, Clone, Eq, PartialEq)]
@@ -49,7 +48,6 @@ impl<T> Default for NodeSet<T> {
     fn default() -> Self {
         Self {
             bases: BTreeMap::new(),
-            lazy: false,
         }
     }
 }
@@ -295,12 +293,7 @@ where
     }
 
     /// Folds and deduplicates the internal representation of the set
-    ///
-    /// This method is automatically called after each operation unless the
-    /// NodeSet is in lazy mode. When in lazy mode, the NodeSet must be folded
-    /// again before calling len() otherwise nodes may be counted multiple
-    /// times.
-    pub(crate) fn fold(&mut self) -> &mut Self {
+    fn fold(&mut self) -> &mut Self {
         self.bases.values_mut().for_each(|s| match s {
             IdSetKind::None | IdSetKind::Single(_) => {}
             IdSetKind::Multiple(set) => {
@@ -308,7 +301,6 @@ where
             }
         });
 
-        self.lazy = false;
         self
     }
 
@@ -343,9 +335,7 @@ where
                 (Some(IdSetKind::Single(set)), IdSetKind::Single(oset)) => set.union_with(oset),
                 (Some(IdSetKind::Multiple(set)), IdSetKind::Multiple(oset)) => {
                     set.extend(oset);
-                    if !self.lazy {
-                        set.fold();
-                    }
+                    set.fold();
                 }
                 _ => {
                     panic!("Mismatched set kinds");
@@ -380,7 +370,7 @@ where
             }
         }
 
-        NodeSet::from_dims(dimnames, self.lazy)
+        NodeSet::from_dims(dimnames)
     }
 
     /// Returns a new set containing elements found in `self` but not in `other`
@@ -410,7 +400,7 @@ where
             }
         }
 
-        NodeSet::from_dims(dimnames, self.lazy)
+        NodeSet::from_dims(dimnames)
     }
 
     /// Returns a new set containing elements that are in both `self` and `other`
@@ -441,7 +431,7 @@ where
             }
         }
 
-        NodeSet::from_dims(dimnames, self.lazy)
+        NodeSet::from_dims(dimnames)
     }
 
     /// Returns a new set containing the elements found in either `self` or `other` but not in both
@@ -475,30 +465,15 @@ where
                 dimnames.insert(dimname.clone(), set.clone());
             }
         }
-        NodeSet::from_dims(dimnames, self.lazy)
+        NodeSet::from_dims(dimnames)
     }
 
     /// Create a NodeSet from a mapping of NodeSetDimensions to IdSets
-    fn from_dims(dimnames: BTreeMap<NodeSetDimensions, IdSetKind<T>>, lazy: bool) -> Self {
-        let mut res = NodeSet {
-            bases: dimnames,
-            lazy,
-        };
-
-        if !lazy {
-            res.fold();
-        }
+    fn from_dims(dimnames: BTreeMap<NodeSetDimensions, IdSetKind<T>>) -> Self {
+        let mut res = NodeSet { bases: dimnames };
+        res.fold();
 
         res
-    }
-
-    /// Create a new lazy NodeSet which does not automatically folds after each
-    /// operation
-    pub(crate) fn lazy() -> Self {
-        NodeSet {
-            bases: BTreeMap::new(),
-            lazy: true,
-        }
     }
 }
 
@@ -745,9 +720,7 @@ where
                 }
             }
         }
-        if !self.set.lazy {
-            self.set.fold();
-        }
+        self.set.fold();
 
         self.set
     }
