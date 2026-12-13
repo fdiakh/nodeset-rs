@@ -828,7 +828,7 @@ impl fmt::Display for NodeSet {
                     dim.fmt_ranges(f, std::slice::from_ref(set))?;
                 }
                 IdSetKind::Multiple(set) => {
-                    set.fmt_dims(f, dim).expect("failed to format string");
+                    set.fmt_dims(f, dim)?;
                 }
             }
 
