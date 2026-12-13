@@ -38,7 +38,7 @@ r[2,4]sw1-port[23-24]
 - Counting nodes:
 
 ```bash
-$ ns count r[2-4/2]esw1-port[23-24]
+$ ns count r[2-4/2]sw1-port[23-24]
 4
 ```
 
@@ -60,15 +60,49 @@ description of the configuration files syntax.
 
 # Library usage example
 
-To compute and display the intersection of two nodesets
+Set operations are available as methods and as operators on references:
 
 ```rust
-    use nodeset::NodeSet;
+use nodeset::NodeSet;
 
-    let ns1: NodeSet = "node[01-15]".parse().unwrap();
-    let ns2: NodeSet = "node[10-30/2]".parse().unwrap();
-    let inter = ns1.intersection(&ns2);
-    assert_eq!(inter.to_string(), "node[10,12,14]");
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let a: NodeSet = "node[1-6]".parse()?;
+    let b: NodeSet = "node[4-9]".parse()?;
+
+    assert_eq!(a.union(&b).to_string(), "node[1-9]");
+    assert_eq!(a.intersection(&b).to_string(), "node[4-6]");
+
+    assert_eq!((&a | &b).to_string(), "node[1-9]"); // union
+    assert_eq!((&a & &b).to_string(), "node[4-6]"); // intersection
+    assert_eq!((&a - &b).to_string(), "node[1-3]"); // difference
+    assert_eq!((&a ^ &b).to_string(), "node[1-3,7-9]"); // symmetric difference
+
+    // The union of any number of sets
+    let all: NodeSet = [&a, &b].into_iter().collect();
+    assert_eq!(all.to_string(), "node[1-9]");
+
+    Ok(())
+}
+```
+
+To count, look up and list the nodes of a set:
+
+```rust
+use nodeset::NodeSet;
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let nodes: NodeSet = "login1,node[01-03]".parse()?;
+
+    assert_eq!(nodes.len(), 4);
+    assert!(nodes.contains("node02")?);
+    assert!(!nodes.contains("node2")?);
+
+    for node in &nodes {
+        println!("{node}"); // login1, node01, node02, node03
+    }
+
+    Ok(())
+}
 ```
 
 To add nodes to a set as they become known, for instance as they complete a
@@ -76,19 +110,23 @@ task, collect them in a `NodeSetBuilder`. Nodes can be pushed in any order and
 the set is only sorted and folded when it is requested:
 
 ```rust
-    use nodeset::{NodeSet, NodeSetBuilder};
+use nodeset::{NodeSet, NodeSetBuilder};
 
+fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut builder = NodeSetBuilder::new();
     for node in ["node3", "node1", "node2"] {
-        builder.push(node).unwrap();
+        builder.push(node)?;
     }
     let done: NodeSet = builder.into_nodeset();
     assert_eq!(done.to_string(), "node[1-3]");
 
     // Keep adding nodes to the same set
     let mut builder = done.into_builder();
-    builder.push("node[4-5]").unwrap();
+    builder.push("node[4-5]")?;
     assert_eq!(builder.into_nodeset().to_string(), "node[1-5]");
+
+    Ok(())
+}
 ```
 
 To build only the Rust library without the `ns` command-line dependencies:
