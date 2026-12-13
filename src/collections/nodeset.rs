@@ -603,7 +603,9 @@ where
     /// Groups are resolved with the global resolver. Nothing is added if the
     /// expression is invalid.
     pub fn push(&mut self, nodes: &str) -> Result<(), NodeSetParseError> {
-        self.extend(&nodes.parse()?);
+        if Parser::add_plain_name(nodes, self, true).is_none() {
+            self.extend(&nodes.parse()?);
+        }
 
         Ok(())
     }
