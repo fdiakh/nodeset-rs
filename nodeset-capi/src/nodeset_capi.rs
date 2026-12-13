@@ -154,9 +154,7 @@ pub unsafe extern "C" fn ns_list(
 ///
 pub unsafe extern "C" fn ns_fold(nodeset: *mut NodeSet, error: *mut *mut c_char) -> *mut c_char {
     let res = (|| -> Result<CString> {
-        let rust_nodeset = unsafe { Box::from_raw(nodeset) };
-        let nodeset = rust_nodeset.to_string();
-        let _ = Box::into_raw(rust_nodeset);
+        let nodeset = unsafe { &*nodeset }.to_string();
         Ok(CString::new(nodeset)?)
     })();
 
@@ -177,11 +175,7 @@ pub unsafe extern "C" fn ns_fold(nodeset: *mut NodeSet, error: *mut *mut c_char)
 /// `nodeset` must be a valid nodeset returned by this library.
 ///
 pub unsafe extern "C" fn ns_count(nodeset: *mut NodeSet) -> usize {
-    let rust_nodeset = unsafe { Box::from_raw(nodeset) };
-    let res = rust_nodeset.len();
-    let _ = Box::into_raw(rust_nodeset);
-
-    res
+    unsafe { &*nodeset }.len()
 }
 
 #[unsafe(no_mangle)]
@@ -193,6 +187,7 @@ pub unsafe extern "C" fn ns_count(nodeset: *mut NodeSet) -> usize {
 /// # Safety
 ///
 /// `nodeset1` and `nodeset2` must be valid nodesets returned by this library.
+/// They may be the same nodeset.
 ///
 ///  The resulting nodeset must be freed by calling `ns_free_nodeset()`.
 ///
@@ -200,12 +195,8 @@ pub unsafe extern "C" fn ns_intersection(
     nodeset1: *mut NodeSet,
     nodeset2: *mut NodeSet,
 ) -> *mut NodeSet {
-    let rust_nodeset1 = unsafe { Box::from_raw(nodeset1) };
-    let rust_nodeset2 = unsafe { Box::from_raw(nodeset2) };
-    let res = rust_nodeset1.intersection(&rust_nodeset2);
-    let _ = Box::into_raw(rust_nodeset1);
-    let _ = Box::into_raw(rust_nodeset2);
-    Box::into_raw(Box::new(res))
+    let (nodeset1, nodeset2) = unsafe { (&*nodeset1, &*nodeset2) };
+    Box::into_raw(Box::new(nodeset1.intersection(nodeset2)))
 }
 
 #[unsafe(no_mangle)]
@@ -217,16 +208,13 @@ pub unsafe extern "C" fn ns_intersection(
 /// # Safety
 ///
 /// `nodeset1` and `nodeset2` must be valid nodesets returned by this library.
+/// They may be the same nodeset.
 ///
 ///  The resulting nodeset must be freed by calling `ns_free_nodeset()`.
 ///
 pub unsafe extern "C" fn ns_union(nodeset1: *mut NodeSet, nodeset2: *mut NodeSet) -> *mut NodeSet {
-    let rust_nodeset1 = unsafe { Box::from_raw(nodeset1) };
-    let rust_nodeset2 = unsafe { Box::from_raw(nodeset2) };
-    let res = rust_nodeset1.union(&rust_nodeset2);
-    let _ = Box::into_raw(rust_nodeset1);
-    let _ = Box::into_raw(rust_nodeset2);
-    Box::into_raw(Box::new(res))
+    let (nodeset1, nodeset2) = unsafe { (&*nodeset1, &*nodeset2) };
+    Box::into_raw(Box::new(nodeset1.union(nodeset2)))
 }
 
 #[unsafe(no_mangle)]
@@ -238,6 +226,7 @@ pub unsafe extern "C" fn ns_union(nodeset1: *mut NodeSet, nodeset2: *mut NodeSet
 /// # Safety
 ///
 /// `nodeset1` and `nodeset2` must be valid nodesets returned by this library.
+/// They may be the same nodeset.
 ///
 /// The resulting nodeset must be freed by calling `ns_free_nodeset()`.
 ///
@@ -245,12 +234,8 @@ pub unsafe extern "C" fn ns_symmetric_difference(
     nodeset1: *mut NodeSet,
     nodeset2: *mut NodeSet,
 ) -> *mut NodeSet {
-    let rust_nodeset1 = unsafe { Box::from_raw(nodeset1) };
-    let rust_nodeset2 = unsafe { Box::from_raw(nodeset2) };
-    let res = rust_nodeset1.symmetric_difference(&rust_nodeset2);
-    let _ = Box::into_raw(rust_nodeset1);
-    let _ = Box::into_raw(rust_nodeset2);
-    Box::into_raw(Box::new(res))
+    let (nodeset1, nodeset2) = unsafe { (&*nodeset1, &*nodeset2) };
+    Box::into_raw(Box::new(nodeset1.symmetric_difference(nodeset2)))
 }
 
 #[unsafe(no_mangle)]
@@ -262,6 +247,7 @@ pub unsafe extern "C" fn ns_symmetric_difference(
 /// # Safety
 ///
 /// `nodeset1` and `nodeset2` must be valid nodesets returned by this library.
+/// They may be the same nodeset.
 ///
 /// The resulting nodeset must be freed by calling `ns_free_nodeset()`.
 ///
@@ -269,12 +255,8 @@ pub unsafe extern "C" fn ns_difference(
     nodeset1: *mut NodeSet,
     nodeset2: *mut NodeSet,
 ) -> *mut NodeSet {
-    let rust_nodeset1 = unsafe { Box::from_raw(nodeset1) };
-    let rust_nodeset2 = unsafe { Box::from_raw(nodeset2) };
-    let res = rust_nodeset1.difference(&rust_nodeset2);
-    let _ = Box::into_raw(rust_nodeset1);
-    let _ = Box::into_raw(rust_nodeset2);
-    Box::into_raw(Box::new(res))
+    let (nodeset1, nodeset2) = unsafe { (&*nodeset1, &*nodeset2) };
+    Box::into_raw(Box::new(nodeset1.difference(nodeset2)))
 }
 
 /// An iterator over nodes in a nodeset
@@ -311,9 +293,7 @@ impl<'a> NodeSetIter<'a> {
 /// must not be freed until the iterator is freed.
 ///
 pub unsafe extern "C" fn ns_iter(nodeset: *mut NodeSet) -> *mut NodeSetIter<'static> {
-    let nodeset = unsafe { Box::from_raw(nodeset) };
-    let new_iter = unsafe { NodeSetIter::new(&nodeset) };
-    let _ = Box::into_raw(nodeset);
+    let new_iter = unsafe { NodeSetIter::new(&*nodeset) };
 
     Box::into_raw(Box::new(new_iter))
 }
@@ -342,8 +322,8 @@ pub unsafe extern "C" fn ns_iter_next(
     error: *mut *mut c_char,
 ) -> *mut c_char {
     let res = (|| -> Result<Option<*mut c_char>> {
-        let mut c_iter = unsafe { Box::from_raw(iter) };
-        let mut rust_iter = unsafe { Box::from_raw(c_iter.iter) };
+        let c_iter = unsafe { &mut *iter };
+        let rust_iter = unsafe { &mut *c_iter.iter };
 
         let res = rust_iter
             .next()
@@ -354,9 +334,6 @@ pub unsafe extern "C" fn ns_iter_next(
             c_iter.has_error = true;
         }
 
-        // Forget objects owned by the caller
-        let _ = Box::into_raw(rust_iter);
-        let _ = Box::into_raw(c_iter);
         Ok(res?)
     })();
 
@@ -382,11 +359,7 @@ pub unsafe extern "C" fn ns_iter_next(
 /// `iter` must be a valid iterator returned by `ns_iter()`.
 ///
 pub unsafe extern "C" fn ns_iter_status(iter: *mut NodeSetIter) -> c_int {
-    let c_iter = unsafe { Box::from_raw(iter) };
-    let res = if c_iter.has_error { -1 } else { 0 };
-
-    let _ = Box::into_raw(c_iter);
-    res
+    if unsafe { &*iter }.has_error { -1 } else { 0 }
 }
 
 unsafe fn ffi_error(rust_error: impl std::fmt::Debug, c_error: *mut *mut c_char) {
@@ -621,6 +594,26 @@ mod tests {
             ns_free_nodeset(nodeset2);
             ns_free_nodeset(nodeset);
         };
+    }
+
+    #[test]
+    fn test_ns_operations_on_same_nodeset() {
+        type Operation = unsafe extern "C" fn(*mut NodeSet, *mut NodeSet) -> *mut NodeSet;
+        let operations: [(Operation, &str); 4] = [
+            (ns_intersection, "n[1-5]"),
+            (ns_union, "n[1-5]"),
+            (ns_symmetric_difference, ""),
+            (ns_difference, ""),
+        ];
+        let nodeset = parse_nodeset("n[1-5]");
+
+        for (operation, expected) in operations {
+            let result = unsafe { operation(nodeset, nodeset) };
+            compare_nodeset(result, expected);
+            unsafe { ns_free_nodeset(result) };
+        }
+
+        unsafe { ns_free_nodeset(nodeset) };
     }
 
     #[test]
