@@ -43,7 +43,13 @@ proptest = "1.11.0"
 criterion = { version = "0.7.0", features = ["html_reports"] }
 
 [profile.release]
+strip = true
+
+# Release build which keeps symbols and debug information for profilers
+[profile.profiling]
+inherits = "release"
 debug = true
+strip = false
 
 [workspace]
 members = ["nodeset-capi"]

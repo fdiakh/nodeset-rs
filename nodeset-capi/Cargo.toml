@@ -7,9 +7,6 @@ authors = ["Francois Diakhate <fdiakh@gmail.com>"]
 license = "MIT OR Apache-2.0"
 publish = false
 
-[profile.release]
-strip = "symbols"
-
 [lib]
 name = "nodeset"
 crate-type = ["cdylib"]
