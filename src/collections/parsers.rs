@@ -1,25 +1,25 @@
 use super::config::Resolver;
-use super::fold::{Row, ROW_WIDTH};
+use super::fold::{ROW_WIDTH, Row};
 use crate::collections::nodeset::Dimensions;
 use crate::collections::nodeset::NodeSetBuilder;
 use crate::idrange::{AffixIdRangeStep, IdRangeBuilder, IdRangeOffset, IdRangeStep, SingleId};
 use crate::{NodeSet, NodeSetParseError};
 use auto_enums::auto_enum;
+use nom::Parser as NomParser;
 use nom::bytes::complete::is_a;
 use nom::combinator::{cut, eof, peek};
 use nom::error::ErrorKind;
 use nom::error::FromExternalError;
 use nom::error::ParseError;
-use nom::Parser as NomParser;
 
 use nom::{
+    IResult,
     branch::alt,
     bytes::complete::{tag, take_while1},
     character::complete::{char, digit1, multispace0, multispace1},
     combinator::{all_consuming, map, map_res, opt, verify},
     multi::{many0, separated_list1},
     sequence::{delimited, pair, separated_pair},
-    IResult,
 };
 use std::convert::TryInto;
 
@@ -190,7 +190,7 @@ impl<'a> Parser<'a> {
             [space, next, ..]
                 if SPACES.contains(space) && !SPACES.contains(next) && !b",&!^-".contains(next) =>
             {
-                return Ok((&i[1..], ' '))
+                return Ok((&i[1..], ' '));
             }
             _ => {}
         }

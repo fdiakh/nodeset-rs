@@ -1,6 +1,6 @@
 use criterion::{
-    criterion_group, criterion_main, measurement::Measurement, BenchmarkGroup, BenchmarkId,
-    Criterion,
+    BenchmarkGroup, BenchmarkId, Criterion, criterion_group, criterion_main,
+    measurement::Measurement,
 };
 use nodeset::NodeSet;
 use std::hint::black_box;

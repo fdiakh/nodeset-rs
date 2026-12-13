@@ -1,6 +1,6 @@
 use anyhow::Result;
 use nodeset::{NodeSet, NodeSetIter as RustNodeSetIter, Resolver};
-use std::ffi::{c_int, CStr, CString};
+use std::ffi::{CStr, CString, c_int};
 
 use std::os::raw::c_char;
 

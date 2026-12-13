@@ -1,4 +1,4 @@
-use super::{pow10, rank_offset, CachedTranslation, RankRanges, MAX_U32_PAD};
+use super::{CachedTranslation, MAX_U32_PAD, RankRanges, pow10, rank_offset};
 use std::fmt::{self, Display};
 
 /// A 1D set of indexes stored as a sorted list of intervals

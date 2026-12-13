@@ -1,15 +1,15 @@
 use super::fold::Row;
 use super::idset::IdRangeProduct;
 use super::parsers::CustomError;
-use super::parsers::Parser;
 use super::parsers::MAX_NESTING;
+use super::parsers::Parser;
+use crate::IdSet;
+use crate::Resolver;
 use crate::idrange::CachedTranslation;
 use crate::idrange::IdRange;
 use crate::idrange::IdRangeBuilder;
 use crate::idrange::IdRangeIter;
 use crate::idrange::RangeStepError;
-use crate::IdSet;
-use crate::Resolver;
 use std::borrow::Borrow;
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
@@ -1147,7 +1147,9 @@ mod tests {
 
         assert_eq!(
             parse_to_vec("a02[0-100/20]05").unwrap(),
-            vec!["a02005", "a0210005", "a022005", "a024005", "a026005", "a028005",]
+            vec![
+                "a02005", "a0210005", "a022005", "a024005", "a026005", "a028005",
+            ]
         );
     }
 
