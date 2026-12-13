@@ -1,12 +1,8 @@
 mod intervals;
 #[cfg(test)]
 mod proptests;
-mod rangelist;
-mod rangetree;
 
 pub use intervals::IdRangeIntervals;
-pub use rangelist::IdRangeList;
-pub use rangetree::IdRangeTree;
 use std::{error::Error, fmt};
 
 /// Interface for a 1-dimensional set of ids
@@ -370,16 +366,6 @@ pub(crate) struct CachedTranslation {
 }
 
 impl CachedTranslation {
-    /// Returns the maximum padded length of ids that can be merged with this one
-    /// in a contiguous range
-    fn max_pad(&self) -> u32 {
-        if self.has_leading_zero() {
-            self.pad
-        } else {
-            u32::MAX
-        }
-    }
-
     /// Returns the number of digits of the zero-padded id
     pub(crate) fn num_digits(&self) -> usize {
         self.pad as usize
@@ -439,22 +425,6 @@ impl CachedTranslation {
         }
         CachedTranslation::new(new_rank)
     }
-
-    /// Returns whether the given rank can be merged with this one while meeting
-    /// the max_pad constraint
-    ///
-    /// An id with more digits can only be merged if it has no leading zero.
-    fn is_mergeable(&self, other: &Self, max_pad: u32) -> bool {
-        other.id == self.id + 1
-            && other.pad <= max_pad
-            && (other.pad == self.pad || !other.has_leading_zero())
-    }
-
-    /// Returns whether the zero-padded id starts with a zero followed by
-    /// other digits
-    fn has_leading_zero(&self) -> bool {
-        self.pad > 1 && self.id < pow10(self.pad - 1)
-    }
 }
 
 /// Display the cached rank as a zero-padded string
@@ -478,48 +448,6 @@ fn padded_id_to_rank_exact(id: u32, pad: u32) -> u32 {
     let offset = rank_offset(pad);
 
     id + offset
-}
-
-/// Converts a list of ranks into a comma-separated string of contiguous ranges
-//  FIXME: this should take a sorted iterator for safety
-fn fold_into_ranges<'a>(iter: impl Iterator<Item = &'a u32>, first_rank: u32) -> String {
-    use itertools::Itertools;
-
-    let mut cache = CachedTranslation::new(first_rank);
-
-    let mut rngs = iter.skip(1).batching(|it| {
-        if let Some(&next) = it.next() {
-            let max_pad = cache.max_pad();
-            let mut new_cache = cache.interpolate(next);
-            let mergeable = cache.is_mergeable(&new_cache, max_pad);
-
-            if !mergeable {
-                let res = cache.to_string();
-                cache = new_cache;
-                return Some(res);
-            }
-
-            let mut cur_cache = new_cache;
-            for &next in it {
-                new_cache = cur_cache.interpolate(next);
-                let mergeable = cur_cache.is_mergeable(&new_cache, max_pad);
-
-                if !mergeable {
-                    let res = format!("{cache}-{cur_cache}");
-                    cache = new_cache;
-                    return Some(res);
-                } else {
-                    std::mem::swap(&mut cur_cache, &mut new_cache);
-                }
-            }
-            // Should never be reached
-            None
-        } else {
-            None
-        }
-    });
-
-    rngs.join(",")
 }
 
 fn pow10(n: u32) -> u32 {

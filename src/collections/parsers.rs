@@ -1072,14 +1072,14 @@ mod tests {
 
         assert_eq!(
             parser
-                .parse::<crate::IdRangeList>(&nested(MAX_NESTING))
+                .parse::<crate::IdRangeIntervals>(&nested(MAX_NESTING))
                 .unwrap()
                 .to_string(),
             "a1"
         );
         for depth in [MAX_NESTING + 1, 10_000] {
             assert!(matches!(
-                parser.parse::<crate::IdRangeList>(&nested(depth)),
+                parser.parse::<crate::IdRangeIntervals>(&nested(depth)),
                 Err(NodeSetParseError::Nesting)
             ));
         }
@@ -1102,14 +1102,14 @@ mod tests {
 
         assert_eq!(
             parser
-                .parse::<crate::IdRangeList>("@all")
+                .parse::<crate::IdRangeIntervals>("@all")
                 .unwrap()
                 .to_string(),
             "a[1-4],b1"
         );
         for expression in ["@loop", "@ping", "a1,(@pong)"] {
             assert!(matches!(
-                parser.parse::<crate::IdRangeList>(expression),
+                parser.parse::<crate::IdRangeIntervals>(expression),
                 Err(NodeSetParseError::Nesting)
             ));
         }
@@ -1133,7 +1133,7 @@ mod tests {
 
         assert_eq!(
             parser
-                .group::<crate::IdRangeList>("@source:group1")
+                .group::<crate::IdRangeIntervals>("@source:group1")
                 .unwrap()
                 .1
                 .iter()
@@ -1143,7 +1143,7 @@ mod tests {
 
         assert_eq!(
             parser
-                .group::<crate::IdRangeList>("@source:group[1,2]")
+                .group::<crate::IdRangeIntervals>("@source:group[1,2]")
                 .unwrap()
                 .1
                 .iter()
@@ -1153,7 +1153,7 @@ mod tests {
 
         assert_eq!(
             parser
-                .group::<crate::IdRangeList>("@source:group:1")
+                .group::<crate::IdRangeIntervals>("@source:group:1")
                 .unwrap()
                 .1
                 .iter()
@@ -1163,7 +1163,7 @@ mod tests {
 
         assert_eq!(
             parser
-                .group::<crate::IdRangeList>("@source:group:[1,2]")
+                .group::<crate::IdRangeIntervals>("@source:group:[1,2]")
                 .unwrap()
                 .1
                 .iter()
@@ -1173,7 +1173,7 @@ mod tests {
 
         assert_eq!(
             parser
-                .group::<crate::IdRangeList>("@source:group:suffix")
+                .group::<crate::IdRangeIntervals>("@source:group:suffix")
                 .unwrap()
                 .1
                 .iter()
@@ -1183,7 +1183,7 @@ mod tests {
 
         assert_eq!(
             parser
-                .group::<crate::IdRangeList>("@source:[2-3]")
+                .group::<crate::IdRangeIntervals>("@source:[2-3]")
                 .unwrap()
                 .1
                 .iter()
@@ -1193,7 +1193,7 @@ mod tests {
 
         assert_eq!(
             parser
-                .group::<crate::IdRangeList>("@source:04")
+                .group::<crate::IdRangeIntervals>("@source:04")
                 .unwrap()
                 .1
                 .iter()

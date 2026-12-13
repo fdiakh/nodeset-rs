@@ -222,20 +222,18 @@ where
 mod tests {
 
     use super::*;
-    use crate::idrange::{IdRangeList, IdRangeStep};
+    use crate::idrange::{IdRangeBuilder, IdRangeIntervals};
 
     /// Returns the range of ids from `start` to `end`
-    fn range(start: u32, end: u32) -> IdRangeList {
-        IdRangeList::from(IdRangeStep {
-            start,
-            end,
-            step: 1,
-            pad: 0,
-        })
+    fn range(start: u32, end: u32) -> IdRangeIntervals {
+        let mut builder = <IdRangeIntervals as IdRange>::Builder::default();
+        builder.push_range(start, end);
+
+        builder.build()
     }
 
     /// Returns products given by the bounds of their ranges
-    fn products(products: &[&[(u32, u32)]]) -> Vec<IdRangeProduct<IdRangeList>> {
+    fn products(products: &[&[(u32, u32)]]) -> Vec<IdRangeProduct<IdRangeIntervals>> {
         products
             .iter()
             .map(|ranges| IdRangeProduct {
@@ -248,7 +246,7 @@ mod tests {
     }
 
     /// Returns a set made of products given by the bounds of their ranges
-    fn idset(bounds: &[&[(u32, u32)]]) -> IdSet<IdRangeList> {
+    fn idset(bounds: &[&[(u32, u32)]]) -> IdSet<IdRangeIntervals> {
         IdSet::from_products(products(bounds))
     }
 
@@ -318,7 +316,7 @@ mod tests {
 
         let mut rows = vec![[3, 1, 9, 2]];
         assert_eq!(
-            IdSet::<IdRangeList>::from_rows(&mut rows, 4),
+            IdSet::<IdRangeIntervals>::from_rows(&mut rows, 4),
             idset(&[&[(3, 3), (1, 1), (9, 9), (2, 2)]])
         );
     }

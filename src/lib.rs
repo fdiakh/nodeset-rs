@@ -10,5 +10,3 @@ pub use collections::NodeSetParseError;
 pub use collections::Parser;
 pub use collections::Resolver;
 pub use idrange::IdRangeIntervals;
-pub use idrange::IdRangeList;
-pub use idrange::IdRangeTree;

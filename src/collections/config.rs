@@ -622,7 +622,7 @@ impl GroupSource for DummySource {
 
 #[cfg(test)]
 mod tests {
-    use crate::{collections::parsers::Parser, IdRangeList};
+    use crate::{collections::parsers::Parser, IdRangeIntervals};
 
     use super::*;
 
@@ -633,26 +633,29 @@ mod tests {
         resolver.add_sources(StaticGroupConfig::from_reader(config.as_bytes()).unwrap());
         let parser = Parser::with_resolver(&resolver, Some("roles"));
         assert_eq!(
-            parser.parse::<IdRangeList>("@login").unwrap().to_string(),
+            parser
+                .parse::<IdRangeIntervals>("@login")
+                .unwrap()
+                .to_string(),
             "login[1-2]"
         );
 
         assert_eq!(
-            parser.parse::<IdRangeList>("@*").unwrap(),
+            parser.parse::<IdRangeIntervals>("@*").unwrap(),
             parser
-                .parse::<IdRangeList>(
+                .parse::<IdRangeIntervals>(
                     "node[0001-0288],mds[1-4],oss[0-15],server0001,login[1-2],mgmt[1-2]"
                 )
                 .unwrap()
         );
 
-        match parser.parse::<IdRangeList>("@login:aa") {
+        match parser.parse::<IdRangeIntervals>("@login:aa") {
             Err(NodeSetParseError::Source(_)) => (),
             e => panic!("Expected Source error, got {e:?}",),
         }
         assert_eq!(
             parser
-                .parse::<IdRangeList>("@roles:cpu_only")
+                .parse::<IdRangeIntervals>("@roles:cpu_only")
                 .unwrap()
                 .to_string(),
             "node[0009-0288]"
@@ -660,39 +663,41 @@ mod tests {
 
         assert_eq!(
             parser
-                .parse::<IdRangeList>("@roles:non_existent")
+                .parse::<IdRangeIntervals>("@roles:non_existent")
                 .unwrap()
                 .to_string(),
             ""
         );
 
-        match parser.parse::<IdRangeList>("@non_existent:non_existent") {
+        match parser.parse::<IdRangeIntervals>("@non_existent:non_existent") {
             Err(NodeSetParseError::Source(_)) => (),
             _ => panic!("Expected Source error"),
         }
 
-        let ns1 = parser.parse::<IdRangeList>("@rack[1-2]:hsw").unwrap();
+        let ns1 = parser.parse::<IdRangeIntervals>("@rack[1-2]:hsw").unwrap();
         let ns2 = "mgmt[1-2],oss[0-15],mds[1-4]".parse().unwrap();
         assert_eq!(ns1, ns2);
 
-        let ns1 = parser.parse::<IdRangeList>("@rack[1-2]:*").unwrap();
+        let ns1 = parser.parse::<IdRangeIntervals>("@rack[1-2]:*").unwrap();
         let ns2 = "mgmt[1-2],oss[0-15],mds[1-4],node[0001-0288]"
             .parse()
             .unwrap();
         assert_eq!(ns1, ns2);
 
-        let ns1 = parser.parse::<IdRangeList>("@network:net[1,3]").unwrap();
+        let ns1 = parser
+            .parse::<IdRangeIntervals>("@network:net[1,3]")
+            .unwrap();
         let ns2 = "node[10-19,30-39]".parse().unwrap();
         assert_eq!(ns1, ns2);
 
         assert_eq!(
-            resolver.list_groups::<IdRangeList>(Some("numerical")),
+            resolver.list_groups::<IdRangeIntervals>(Some("numerical")),
             "1-2,03".parse::<NodeSet>().unwrap()
         );
 
         assert_eq!(
             resolver
-                .resolve::<IdRangeList>(Some("numerical"), "1")
+                .resolve::<IdRangeIntervals>(Some("numerical"), "1")
                 .unwrap(),
             "node[10-19]".parse::<NodeSet>().unwrap()
         );
@@ -744,7 +749,7 @@ mod tests {
 
         assert_eq!(
             resolver
-                .resolve::<IdRangeList>(None, "oss")
+                .resolve::<IdRangeIntervals>(None, "oss")
                 .unwrap()
                 .to_string(),
             "example[4-5]"
@@ -752,33 +757,35 @@ mod tests {
 
         assert_eq!(
             resolver
-                .resolve::<IdRangeList>(Some("local"), "mds")
+                .resolve::<IdRangeIntervals>(Some("local"), "mds")
                 .unwrap()
                 .to_string(),
             "example6"
         );
 
         assert_eq!(
-            resolver.list_groups::<IdRangeList>(Some("local")),
+            resolver.list_groups::<IdRangeIntervals>(Some("local")),
             "compute,gpu,all,adm,io,mds,oss,[1-2],03"
                 .parse::<NodeSet>()
                 .unwrap()
         );
 
         assert_eq!(
-            resolver.resolve::<IdRangeList>(Some("local"), "1").unwrap(),
+            resolver
+                .resolve::<IdRangeIntervals>(Some("local"), "1")
+                .unwrap(),
             "example[32-33]".parse::<NodeSet>().unwrap()
         );
 
         assert_eq!(
-            resolver.list_groups::<IdRangeList>(Some("rack1")),
+            resolver.list_groups::<IdRangeIntervals>(Some("rack1")),
             "rack1_switches[1-4],rack1_nodes[1-4]"
                 .parse::<NodeSet>()
                 .unwrap()
         );
 
         assert_eq!(
-            resolver.list_groups::<IdRangeList>(Some("rack2")),
+            resolver.list_groups::<IdRangeIntervals>(Some("rack2")),
             "rack2_switches[1-4],rack2_nodes[1-4]"
                 .parse::<NodeSet>()
                 .unwrap()
@@ -786,7 +793,7 @@ mod tests {
 
         assert_eq!(
             resolver
-                .resolve::<IdRangeList>(Some("rack1"), "nodes")
+                .resolve::<IdRangeIntervals>(Some("rack1"), "nodes")
                 .unwrap(),
             "rack1_nodes[1-4]".parse::<NodeSet>().unwrap()
         );
