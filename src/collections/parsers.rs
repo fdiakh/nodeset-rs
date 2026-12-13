@@ -1,4 +1,5 @@
 use super::config::Resolver;
+use super::fold::{Row, ROW_WIDTH};
 use crate::collections::nodeset::Dimensions;
 use crate::collections::nodeset::NodeSetBuilder;
 use crate::idrange::{
@@ -111,6 +112,13 @@ impl<'a> Parser<'a> {
         let mut missing_op = false;
 
         loop {
+            if let (Some(union), Some(',' | ' ')) = (&mut union, op) {
+                if let Some(after_name) = Self::add_plain_name(rest, union) {
+                    (rest, op) = opt(Self::op).parse(after_name)?;
+                    continue;
+                }
+            }
+
             let (after_term, term) = match self.term(rest) {
                 Ok(parsed) => parsed,
                 Err(nom::Err::Error(_)) => break,
@@ -245,6 +253,53 @@ impl<'a> Parser<'a> {
             .map_err(|e| nom::Err::Error(CustomError::NodeSetError(e)))?;
 
         Ok((rest, Names::Plain { prefix, id, suffix }))
+    }
+
+    /// Adds to `builder` the node whose name is at the start of `i`, if this
+    /// name has no bracket and from 1 to `ROW_WIDTH` ids such as `node12-ib`
+    /// or `r1c2n3`
+    ///
+    /// Returns what follows the name, or `None` if no node was added.
+    fn add_plain_name<'i, T>(i: &'i str, builder: &mut NodeSetBuilder<T>) -> Option<&'i str>
+    where
+        T: IdRange,
+    {
+        let mut names = [""; ROW_WIDTH];
+        let mut ranks = [0; ROW_WIDTH];
+        let mut len = 0;
+        let mut suffix = None;
+        let mut rest = i;
+
+        while let Ok((after_name, name)) = Self::node_component(rest) {
+            let digits: IResult<&str, &str, CustomError<&str>> = digit1(after_name);
+            let Ok((after_digits, digits)) = digits else {
+                suffix = Some(name);
+                rest = after_name;
+                break;
+            };
+            if len == ROW_WIDTH {
+                return None;
+            }
+
+            let id = digits.parse::<u32>().ok()?;
+            names[len] = name;
+            ranks[len] = SingleId::new(id, digits.len() as u32).ok()?.rank;
+            len += 1;
+            rest = after_digits;
+        }
+
+        let base = PlainNames {
+            names: &names[..len],
+            suffix,
+        };
+        match len {
+            _ if rest.starts_with('[') => return None,
+            0 => return None,
+            1 => builder.range_builder(&base).push(ranks[0]),
+            _ => builder.push_row(&base, ranks),
+        }
+
+        Some(rest)
     }
 
     fn nodeset_or_rangeset<T>(i: &str) -> IResult<&str, NodeSet<T>, CustomError<&str>>
@@ -580,6 +635,10 @@ impl Names<'_> {
                 [] => builder.push_name(&self),
                 [(_, ids)] => ids.add_to(builder.range_builder(&self)),
                 components => {
+                    if let Some(row) = Self::row(components) {
+                        return builder.push_row(&self, row);
+                    }
+
                     let ranges = components
                         .iter()
                         .map(|(_, ids)| {
@@ -592,6 +651,25 @@ impl Names<'_> {
                 }
             },
         }
+    }
+
+    /// Returns the ranks of the ids of the node that the given dimensions
+    /// designate, if they designate a single node which has at most
+    /// `ROW_WIDTH` ids
+    fn row(components: &[(&str, Ids)]) -> Option<Row> {
+        let mut row = [0; ROW_WIDTH];
+        if components.len() > ROW_WIDTH {
+            return None;
+        }
+
+        for (rank, (_, ids)) in row.iter_mut().zip(components) {
+            let Ids::Single(id) = ids else {
+                return None;
+            };
+            *rank = id.rank;
+        }
+
+        Some(row)
     }
 
     /// Returns the nodes as a lazy set
@@ -625,6 +703,28 @@ impl Dimensions for Names<'_> {
         match self {
             Names::Plain { suffix, .. } | Names::Pattern { suffix, .. } => suffix.is_some(),
         }
+    }
+}
+
+/// Base name of a node whose name has no bracket
+struct PlainNames<'a> {
+    /// Name which comes before each id
+    names: &'a [&'a str],
+    /// Name which follows the last id
+    suffix: Option<&'a str>,
+}
+
+impl Dimensions for PlainNames<'_> {
+    fn name(&self, index: usize) -> Option<&str> {
+        match self.names.get(index) {
+            Some(name) => Some(name),
+            None if index == self.names.len() => self.suffix,
+            None => None,
+        }
+    }
+
+    fn has_suffix(&self) -> bool {
+        self.suffix.is_some()
     }
 }
 
