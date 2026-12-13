@@ -328,16 +328,16 @@ impl NodeSet {
         Self::default()
     }
 
-    /// Returns the number of elements in the set
+    /// Returns the number of elements in the set, or `usize::MAX` if it is
+    /// larger
     pub fn len(&self) -> usize {
-        self.bases
-            .values()
-            .map(|set| match set {
+        self.bases.values().fold(0, |len: usize, set| {
+            len.saturating_add(match set {
                 IdSetKind::None => 1,
                 IdSetKind::Single(set) => set.len(),
                 IdSetKind::Multiple(set) => set.len(),
             })
-            .sum()
+        })
     }
 
     /// Returns true if the set contains no element
@@ -1895,6 +1895,22 @@ mod tests {
 
         assert_eq!(set("a[1-2]184").to_string(), "a[1184,2184]");
         assert_eq!(set("a[3183856]184").to_string(), "a3183856184");
+    }
+
+    #[test]
+    fn test_nodeset_len_saturates() {
+        let nodes = "x[0-400000000]y[0-400000000]z[0-400000000]";
+        let ns = set(nodes);
+
+        assert_eq!(ns.len(), usize::MAX);
+        assert_eq!(
+            set("x[0-400000000]y[0-400000000]").len(),
+            400000001 * 400000001
+        );
+        assert!(matches!(
+            ns.contains(nodes),
+            Err(NodeSetParseError::NodeName(_))
+        ));
     }
 
     fn has(ns: &NodeSet, node: &str) -> bool {
