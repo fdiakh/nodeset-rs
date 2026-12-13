@@ -53,6 +53,17 @@ impl<'a> IdRangeProduct {
     fn len(&self) -> usize {
         self.ranges.iter().map(|r| r.len()).product()
     }
+
+    /// Returns whether the product holds the node whose ids are `ids`, one
+    /// per dimension
+    fn contains(&self, ids: &[u32]) -> bool {
+        self.ranges.len() == ids.len()
+            && self
+                .ranges
+                .iter()
+                .zip(ids)
+                .all(|(range, id)| range.contains(*id))
+    }
 }
 
 impl Display for IdRangeProduct {
@@ -94,6 +105,12 @@ impl IdSet {
             first = false;
         }
         Ok(())
+    }
+
+    /// Returns whether the set holds the node whose ids are `ids`, one per
+    /// dimension
+    pub(crate) fn contains(&self, ids: &[u32]) -> bool {
+        self.products().iter().any(|product| product.contains(ids))
     }
 
     /// Returns the products of ranges which hold the ids of the set

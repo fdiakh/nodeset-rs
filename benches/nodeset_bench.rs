@@ -214,6 +214,36 @@ fn bench_count(c: &mut Criterion) {
     group.finish();
 }
 
+/// A node is looked up by its name
+fn bench_contains(c: &mut Criterion) {
+    let mut group = c.benchmark_group("contains");
+    set_group_parameters(&mut group);
+
+    let lookups = [
+        ("large_range (1M)", "node[1-1000000]", "node500000"),
+        (
+            "stepped_range (500K over 1M)",
+            "node[1-1000000/2]",
+            "node500001",
+        ),
+        (
+            "multi_dim (3d - 48K)",
+            "r[1-100]sw[1-10]-port[1-48]",
+            "r50sw5-port24",
+        ),
+        ("absent", "node[1-1000000]", "login1"),
+        ("five_ids (100)", "a1b2c3d4e[1-100]", "a1b2c3d4e50"),
+    ];
+    for (name, expression, node) in lookups {
+        let ns = parse_set(expression);
+        group.bench_with_input(BenchmarkId::from_parameter(name), &ns, |b, ns| {
+            b.iter(|| black_box(ns.contains(black_box(node))))
+        });
+    }
+
+    group.finish();
+}
+
 /// Nodes are added in random order to a set which is folded each
 /// time a batch of them has been added
 fn bench_arrivals(c: &mut Criterion) {
@@ -280,6 +310,7 @@ criterion_group!(
     bench_operations,
     bench_iter,
     bench_count,
+    bench_contains,
     bench_arrivals
 );
 criterion_main!(benches);

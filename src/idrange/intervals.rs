@@ -114,6 +114,11 @@ impl IdRange {
         }
     }
 
+    /// Returns whether the range holds `id`
+    pub(crate) fn contains(&self, id: u32) -> bool {
+        self.bounds.partition_point(|&bound| bound <= id) % 2 == 1
+    }
+
     /// Returns whether the range is empty
     pub(crate) fn is_empty(&self) -> bool {
         self.bounds.is_empty()

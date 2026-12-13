@@ -290,6 +290,50 @@ impl<'a> Parser<'a> {
         Some(rest)
     }
 
+    /// Splits a node name into its base name and the ranks of its ids, if
+    /// this name has no bracket, starts with a letter or a symbol and has at
+    /// most `ROW_WIDTH` ids
+    pub(crate) fn split_plain_name(node: &str) -> Option<PlainName<'_>> {
+        let mut names = [""; ROW_WIDTH];
+        let mut ranks = [0; ROW_WIDTH];
+        let mut len = 0;
+        let mut suffix = None;
+        let mut rest = node;
+
+        while !rest.is_empty() {
+            let (name, after_name) = split_while(rest, is_nodeset_char);
+            let (digits, after_digits) = split_while(after_name, |c| c.is_ascii_digit());
+            if name.is_empty() {
+                return None;
+            }
+            if digits.is_empty() {
+                suffix = Some(name);
+                rest = after_name;
+                break;
+            }
+            if len == ROW_WIDTH {
+                return None;
+            }
+
+            let id = digits.parse::<u32>().ok()?;
+            names[len] = name;
+            ranks[len] = SingleId::new(id, digits.len() as u32).ok()?.rank;
+            len += 1;
+            rest = after_digits;
+        }
+
+        if !rest.is_empty() || (len == 0 && suffix.is_none()) {
+            return None;
+        }
+
+        Some(PlainName {
+            names,
+            ranks,
+            len,
+            suffix,
+        })
+    }
+
     fn nodeset_or_rangeset(i: &str) -> IResult<&str, NodeSet, CustomError<&str>> {
         map(alt((Self::nodeset, Self::rangeset)), Names::into_nodeset).parse(i)
     }
@@ -670,6 +714,38 @@ impl Dimensions for Names<'_> {
         match self {
             Names::Plain { suffix, .. } | Names::Pattern { suffix, .. } => suffix.is_some(),
         }
+    }
+}
+
+/// Splits `i` after its longest prefix whose characters all satisfy `keep`
+fn split_while(i: &str, keep: impl Fn(char) -> bool) -> (&str, &str) {
+    i.split_at(i.find(|c| !keep(c)).unwrap_or(i.len()))
+}
+
+/// A node name without bracket, split into its base name and its ids
+pub(crate) struct PlainName<'i> {
+    /// Name which comes before each id, for the first `len` entries
+    names: [&'i str; ROW_WIDTH],
+    /// Rank of each id, for the first `len` entries
+    ranks: Row,
+    /// Number of ids
+    len: usize,
+    /// Name which follows the last id
+    suffix: Option<&'i str>,
+}
+
+impl PlainName<'_> {
+    /// Returns the base name of the node
+    pub(crate) fn base(&self) -> impl Dimensions + '_ {
+        PlainNames {
+            names: &self.names[..self.len],
+            suffix: self.suffix,
+        }
+    }
+
+    /// Returns the rank of each id of the node
+    pub(crate) fn ranks(&self) -> &[u32] {
+        &self.ranks[..self.len]
     }
 }
 
