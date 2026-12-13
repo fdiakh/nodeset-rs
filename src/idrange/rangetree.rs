@@ -97,6 +97,10 @@ impl IdRangeBuilder for IdRangeTreeBuilder {
         self.indexes.push(id);
     }
 
+    fn push_range(&mut self, first: u32, last: u32) {
+        self.indexes.extend(first..=last);
+    }
+
     fn push_idrs(&mut self, ranges: impl RankRanges) {
         for (start, end, step) in ranges.rank_ranges() {
             self.indexes.extend((start..=end).step_by(step as usize));

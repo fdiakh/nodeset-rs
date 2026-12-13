@@ -1,8 +1,8 @@
-use crate::idrange::{IdRange, IdRangeBuilder, RankRanges};
+use crate::idrange::IdRange;
 use itertools::Itertools;
-use log::trace;
 use std::fmt::{self, Debug, Display};
 
+use super::fold::fold_products;
 use super::nodeset::NodeSetDimensions;
 
 /// A product of IdRanges over multiple dimensions
@@ -58,15 +58,6 @@ where
 
     fn len(&self) -> usize {
         self.ranges.iter().map(|r| r.len()).product()
-    }
-
-    fn num_axis(&self) -> usize {
-        self.ranges.len()
-    }
-
-    /// Returns the ranges of all axes but the given one
-    fn other_axes(&self, axis: usize) -> impl Iterator<Item = &T> {
-        self.ranges[..axis].iter().chain(&self.ranges[axis + 1..])
     }
 }
 
@@ -126,106 +117,12 @@ where
     /// The resulting products and their order only depend on the nodes of
     /// the set, not on the products they were given as.
     pub fn fold(&mut self) -> &mut Self {
-        if self.products.len() < 2 {
-            return self;
+        if self.products.len() > 1 {
+            self.products = fold_products(std::mem::take(&mut self.products));
+            self.sort();
         }
-
-        // Single nodes are either equal or disjoint: there is nothing to split
-        if !self.products.iter().all(|product| product.len() == 1) {
-            self.split();
-        }
-        self.merge();
 
         self
-    }
-
-    /// Splits products so that no node is in two of them and that, on each
-    /// axis, the ranges of products which have the same ranges on the
-    /// previous axes are either equal or disjoint
-    fn split(&mut self) {
-        trace!("Splitting products to create common ranges");
-
-        let mut products = std::mem::take(&mut self.products);
-        products.sort_unstable_by(|a, b| a.ranges[0].cmp(&b.ranges[0]));
-
-        // Products are only split against the ones they may share ids of the
-        // first axis with: products which come after all the previous ones on
-        // this axis start a new group
-        let mut group: Vec<IdRangeProduct<T>> = Vec::new();
-        let mut group_last = None;
-        for product in products {
-            if group_last < product.ranges[0].first() {
-                self.split_group(&mut group);
-            }
-            group_last = group_last.max(product.ranges[0].last());
-            group.push(product);
-        }
-        self.split_group(&mut group);
-    }
-
-    /// Appends to the set the result of splitting a group of products and
-    /// empties the group
-    fn split_group(&mut self, group: &mut Vec<IdRangeProduct<T>>) {
-        if group.len() < 2 {
-            self.products.append(group);
-            return;
-        }
-
-        let axes: Vec<&[T]> = group.iter().map(|p| &p.ranges[..]).collect();
-        split_axis(&axes, &mut Vec::new(), &mut self.products);
-        group.clear();
-    }
-
-    /// Merge products with common ranges.
-    fn merge(&mut self) {
-        if self.products.len() < 2 {
-            return;
-        }
-        let num_axis = self.products[0].num_axis();
-
-        // Prioritize merging axis per axis from the last to the first
-        for merge_axis in (0..num_axis).rev() {
-            trace!("Merging products which only differ in axis {merge_axis}");
-
-            // Products which only differ in the merge axis end up next to
-            // each other
-            self.products
-                .sort_unstable_by(|a, b| a.other_axes(merge_axis).cmp(b.other_axes(merge_axis)));
-
-            let mut merged: Vec<IdRangeProduct<T>> = Vec::with_capacity(self.products.len());
-            let mut union: Option<T::Builder> = None;
-            for product in std::mem::take(&mut self.products) {
-                match merged.last_mut() {
-                    Some(last)
-                        if last
-                            .other_axes(merge_axis)
-                            .eq(product.other_axes(merge_axis)) =>
-                    {
-                        union
-                            .get_or_insert_with(|| {
-                                let mut builder = T::Builder::default();
-                                builder.extend(&last.ranges[merge_axis]);
-                                builder
-                            })
-                            .extend(&product.ranges[merge_axis]);
-                    }
-                    Some(last) => {
-                        if let Some(builder) = union.take() {
-                            last.ranges[merge_axis] = builder.build();
-                        }
-                        merged.push(product);
-                    }
-                    None => merged.push(product),
-                }
-            }
-            if let (Some(builder), Some(last)) = (union, merged.last_mut()) {
-                last.ranges[merge_axis] = builder.build();
-            }
-
-            self.products = merged;
-        }
-
-        self.sort();
     }
 
     /// Sorts products by their first ids on each axis
@@ -318,119 +215,6 @@ where
     }
 }
 
-/// Splits products which have the ranges of `prefix` on their first axes
-///
-/// `products` holds the ranges of their following axes and must not be
-/// empty. The resulting products are appended to `split`: no node is in two
-/// of them and, on each axis, the ranges of products which have the same
-/// ranges on the previous axes are either equal or disjoint.
-fn split_axis<T>(products: &[&[T]], prefix: &mut Vec<T>, split: &mut Vec<IdRangeProduct<T>>)
-where
-    T: IdRange,
-{
-    let complete = |prefix: &[T], axes: &[T]| IdRangeProduct {
-        ranges: prefix.iter().chain(axes).cloned().collect(),
-    };
-
-    if let [product] = products {
-        split.push(complete(prefix, product));
-        return;
-    }
-
-    // Products are merged on the last axis
-    if products[0].len() == 1 {
-        if products.iter().all(|product| product[0] == products[0][0]) {
-            split.push(complete(prefix, products[0]));
-        } else {
-            let mut union = T::Builder::default();
-            for product in products {
-                union.extend(&product[0]);
-            }
-            split.push(complete(prefix, &[union.build()]));
-        }
-        return;
-    }
-
-    // Nothing to split on an axis where the ranges of products are either
-    // equal or one after the other
-    let mut sorted = products.to_vec();
-    sorted.sort_unstable_by(|a, b| a[0].cmp(&b[0]));
-    let mut following: Vec<&[T]> = Vec::with_capacity(products.len());
-    if sorted
-        .windows(2)
-        .all(|pair| pair[0][0] == pair[1][0] || pair[0][0].last() < pair[1][0].first())
-    {
-        for same_range in sorted.chunk_by(|a, b| a[0] == b[0]) {
-            following.clear();
-            following.extend(same_range.iter().map(|product| &product[1..]));
-            prefix.push(same_range[0][0].clone());
-            split_axis(&following, prefix, split);
-            prefix.pop();
-        }
-        return;
-    }
-
-    // Ranks from which a product starts or stops covering the axis
-    let mut bounds: Vec<(u32, bool, usize)> = Vec::new();
-    for (index, product) in products.iter().enumerate() {
-        product[0].for_each_interval(|first, last| {
-            let end = last
-                .checked_add(1)
-                .expect("ranks should be lower than u32::MAX");
-            bounds.push((first, true, index));
-            bounds.push((end, false, index));
-        });
-    }
-    bounds.sort_unstable();
-
-    // Products which cover the current rank, and their position in this
-    // list for each product
-    let mut covering: Vec<usize> = Vec::new();
-    let mut positions = vec![usize::MAX; products.len()];
-
-    let mut next = 0;
-    while next < bounds.len() {
-        let rank = bounds[next].0;
-        while next < bounds.len() && bounds[next].0 == rank {
-            let (_, starts, index) = bounds[next];
-            if starts {
-                positions[index] = covering.len();
-                covering.push(index);
-            } else {
-                let position = std::mem::replace(&mut positions[index], usize::MAX);
-                covering.swap_remove(position);
-                if let Some(&moved) = covering.get(position) {
-                    positions[moved] = position;
-                }
-            }
-            next += 1;
-        }
-        if covering.is_empty() || next == bounds.len() {
-            continue;
-        }
-
-        // The same products cover the axis up to the next bound
-        let last = bounds[next].0 - 1;
-        let mut segment = T::Builder::default();
-        segment.push_idrs(RankInterval(rank, last));
-
-        following.clear();
-        following.extend(covering.iter().map(|&index| &products[index][1..]));
-        prefix.push(segment.build());
-        split_axis(&following, prefix, split);
-        prefix.pop();
-    }
-}
-
-/// An interval of ranks given by its first and last ranks
-struct RankInterval(u32, u32);
-
-impl RankRanges for RankInterval {
-    fn rank_ranges(&self) -> Vec<(u32, u32, u32)> {
-        vec![(self.0, self.1, 1)]
-    }
-}
-
 #[cfg(test)]
 mod tests {
 
@@ -463,31 +247,44 @@ mod tests {
     }
 
     #[test]
-    fn test_split() {
-        let mut split = idset(&[&[(0, 5), (0, 5)], &[(3, 9), (3, 9)]]);
-        split.split();
+    fn test_fold() {
+        let mut set = idset(&[&[(0, 5), (0, 5)], &[(3, 9), (3, 9)]]);
+        set.fold();
         assert_eq!(
-            split,
+            set,
             idset(&[&[(0, 2), (0, 5)], &[(3, 5), (0, 9)], &[(6, 9), (3, 9)]])
         );
 
-        let mut split = idset(&[&[(0, 5), (0, 5)], &[(3, 9), (7, 9)]]);
-        split.split();
+        let mut set = idset(&[&[(0, 5), (0, 5)], &[(3, 9), (7, 9)]]);
+        set.fold();
         let mut expected = idset(&[&[(0, 2), (0, 5)], &[(3, 5), (0, 5)], &[(6, 9), (7, 9)]]);
         expected.products[1].ranges[1] = range(0, 5).union(&range(7, 9));
-        assert_eq!(split, expected);
+        assert_eq!(set, expected);
     }
 
     #[test]
-    fn test_split_common_axis() {
-        let mut split = idset(&[&[(0, 6), (0, 3), (0, 1)], &[(0, 6), (2, 5), (4, 5)]]);
-        split.split();
+    fn test_fold_common_axis() {
+        let mut set = idset(&[&[(0, 6), (0, 3), (0, 1)], &[(0, 6), (2, 5), (4, 5)]]);
+        set.fold();
         let mut expected = idset(&[
             &[(0, 6), (0, 1), (0, 1)],
             &[(0, 6), (2, 3), (0, 1)],
             &[(0, 6), (4, 5), (4, 5)],
         ]);
         expected.products[1].ranges[2] = range(0, 1).union(&range(4, 5));
-        assert_eq!(split, expected);
+        assert_eq!(set, expected);
+    }
+
+    #[test]
+    fn test_fold_merge() {
+        let mut set = idset(&[
+            &[(0, 1), (0, 3)],
+            &[(4, 5), (0, 3)],
+            &[(2, 3), (0, 3)],
+            &[(7, 7), (0, 3)],
+            &[(7, 7), (4, 5)],
+        ]);
+        set.fold();
+        assert_eq!(set, idset(&[&[(0, 5), (0, 3)], &[(7, 7), (0, 5)]]));
     }
 }

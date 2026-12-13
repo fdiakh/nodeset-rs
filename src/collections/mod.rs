@@ -1,4 +1,5 @@
 mod config;
+mod fold;
 mod idset;
 mod nodeset;
 mod parsers;

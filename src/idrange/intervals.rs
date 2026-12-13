@@ -173,6 +173,14 @@ impl IdRangeBuilder for IdRangeIntervalsBuilder {
         self.indexes.push(id);
     }
 
+    fn push_range(&mut self, first: u32, last: u32) {
+        if first == last {
+            self.indexes.push(first);
+        } else {
+            self.intervals.push((first, following(last)));
+        }
+    }
+
     fn push_idrs(&mut self, ranges: impl RankRanges) {
         for (start, end, step) in ranges.rank_ranges() {
             if start == end {
