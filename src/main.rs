@@ -97,7 +97,7 @@ fn main() -> Result<()> {
             } else {
                 None
             };
-            group_cmd(all_sources, source, members, nodeset);
+            group_cmd(all_sources, source, members, nodeset)?;
         }
         Commands::Sources {} => {
             let resolver = Resolver::get_global();
@@ -124,7 +124,7 @@ fn group_cmd(
     default_source: Option<String>,
     display_members: bool,
     filter: Option<NodeSet>,
-) {
+) -> Result<()> {
     let resolver = Resolver::get_global();
 
     let all_groups;
@@ -132,7 +132,10 @@ fn group_cmd(
 
     #[auto_enum(Iterator)]
     let iter = if all {
-        all_groups = resolver.list_all_groups().collect::<Vec<_>>();
+        all_groups = resolver
+            .list_all_groups()
+            .collect::<Result<Vec<_>, _>>()
+            .context("failed to list groups")?;
         all_groups.iter().flat_map(|(source, groups)| {
             let source = if *source == resolver.default_source() {
                 None
@@ -143,7 +146,9 @@ fn group_cmd(
             groups.iter().map(move |group| (source, group))
         })
     } else {
-        groups = resolver.list_groups(default_source.as_deref());
+        groups = resolver
+            .list_groups(default_source.as_deref())
+            .context("failed to list groups")?;
         groups
             .iter()
             .map(|group| (default_source.as_deref(), group))
@@ -174,6 +179,8 @@ fn group_cmd(
         .join("\n");
 
     println!("{}", s);
+
+    Ok(())
 }
 
 fn nodeset_argument(ns: Option<Vec<String>>) -> Result<NodeSet> {

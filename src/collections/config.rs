@@ -163,29 +163,29 @@ impl Resolver {
     /// List groups from a source
     ///
     /// If `source` is None, the default group source of the resolver is used.
-    pub fn list_groups(&self, source: Option<&str>) -> NodeSet {
+    /// A source which does not exist has no group. Returns an error if the
+    /// source fails to list its groups or lists names which cannot be parsed.
+    pub fn list_groups(&self, source: Option<&str>) -> Result<NodeSet, NodeSetParseError> {
         let source = source.unwrap_or(self.default_source.as_str());
 
-        Parser::default()
-            .parse(
-                &self
-                    .sources
-                    .get(source)
-                    .map(|s| s.list())
-                    .unwrap_or_default(),
-            )
-            .unwrap_or_default()
+        match self.sources.get(source) {
+            Some(groups) => Parser::default().parse(&groups.list()?),
+            None => Ok(NodeSet::default()),
+        }
     }
 
     /// List groups from all sources
     ///
-    /// Returns a list of tuples with the source name and the group name
-    pub fn list_all_groups(&self) -> impl Iterator<Item = (&str, NodeSet)> {
+    /// Returns the name of each source along with its groups, or an error
+    /// for a source which fails to list its groups or lists names which
+    /// cannot be parsed.
+    pub fn list_all_groups(
+        &self,
+    ) -> impl Iterator<Item = Result<(&str, NodeSet), NodeSetParseError>> {
         self.sources.iter().map(|(source, groups)| {
-            (
-                source.as_str(),
-                Parser::default().parse(&groups.list()).unwrap_or_default(),
-            )
+            let groups = Parser::default().parse(&groups.list()?)?;
+
+            Ok((source.as_str(), groups))
         })
     }
 
@@ -223,9 +223,9 @@ fn resolve_config_path(path: &Path) -> Option<PathBuf> {
     let context = |s: &str| match s {
         "HOME" => std::env::var("HOME").ok(),
         "XDG_CONFIG_HOME" => std::env::var("XDG_CONFIG_HOME").ok().or_else(|| {
-            std::env::var("HOME")
-                .ok()
-                .map(|h| Path::new(&h).join(".config").to_str().unwrap().to_string())
+            let home = std::env::var("HOME").ok()?;
+
+            Some(Path::new(&home).join(".config").to_str()?.to_string())
         }),
         _ => None,
     };
@@ -237,7 +237,8 @@ fn resolve_config_path(path: &Path) -> Option<PathBuf> {
 
 /// Returns a list of files with a given extension in a directory.
 ///
-/// Returns an empty list in case of any failure
+/// Returns an empty list if the directory cannot be read. Entries which
+/// cannot be read are left out.
 fn find_files_with_ext(dir: &Path, ext: &str) -> Vec<PathBuf> {
     let mut files = vec![];
 
@@ -246,7 +247,13 @@ fn find_files_with_ext(dir: &Path, ext: &str) -> Vec<PathBuf> {
     };
 
     for entry in it {
-        let entry = entry.unwrap();
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(error) => {
+                debug!("Skipping an entry of '{}': {error}", dir.display());
+                continue;
+            }
+        };
         let path = entry.path();
 
         if path.is_file() && path.extension().map(|ext| ext.to_str()) == Some(Some(ext)) {
@@ -259,8 +266,13 @@ fn find_files_with_ext(dir: &Path, ext: &str) -> Vec<PathBuf> {
 
 /// Trait for group resolution features of a group source
 pub(crate) trait GroupSource: Debug + Send + Sync {
+    /// Returns the nodeset expression of the nodes of a group, or `None` if
+    /// the source has no such group
     fn map(&self, group: &str) -> Result<Option<String>, NodeSetParseError>;
-    fn list(&self) -> String;
+
+    /// Returns the nodeset expression of the names of the groups of the
+    /// source
+    fn list(&self) -> Result<String, NodeSetParseError>;
 }
 
 /// Settings from the main group configuration file (groups.conf)
@@ -496,9 +508,9 @@ impl GroupSource for DynamicGroupSource {
         Ok(Some(res.trim().to_string()))
     }
 
-    fn list(&self) -> String {
+    fn list(&self) -> Result<String, NodeSetParseError> {
         let Some(ref list_cmd) = self.list else {
-            return Default::default();
+            return Ok(Default::default());
         };
 
         let context = |s: &str| match s {
@@ -507,14 +519,13 @@ impl GroupSource for DynamicGroupSource {
         };
         let list = env_with_context_no_errors(&list_cmd, context).to_string();
 
-        let output = Command::new("/bin/sh")
-            .arg("-c")
-            .arg(&list)
-            .output()
-            .unwrap();
+        let output = Command::new("/bin/sh").arg("-c").arg(&list).output()?;
 
         if !output.status.success() {
-            panic!("Command '{}' returned non-zero exit code", list);
+            return Err(NodeSetParseError::Command(std::io::Error::other(format!(
+                "Command '{}' returned non-zero exit code",
+                list
+            ))));
         }
 
         let res = String::from_utf8_lossy(&output.stdout);
@@ -524,7 +535,7 @@ impl GroupSource for DynamicGroupSource {
             list, self.name, res
         );
 
-        res.trim().to_string()
+        Ok(res.trim().to_string())
     }
 }
 
@@ -578,9 +589,10 @@ impl GroupSource for StaticGroupSource {
         Ok(self.groups.get(group).map(|v| v.into()))
     }
 
-    fn list(&self) -> String {
+    fn list(&self) -> Result<String, NodeSetParseError> {
         use itertools::Itertools;
-        self.groups.keys().join(" ")
+
+        Ok(self.groups.keys().join(" "))
     }
 }
 
@@ -608,10 +620,10 @@ impl GroupSource for DummySource {
         Ok(self.map.get(group).cloned())
     }
 
-    fn list(&self) -> String {
+    fn list(&self) -> Result<String, NodeSetParseError> {
         use itertools::Itertools;
 
-        self.map.keys().join(" ")
+        Ok(self.map.keys().join(" "))
     }
 }
 
@@ -667,7 +679,7 @@ mod tests {
         assert_eq!(ns1, ns2);
 
         assert_eq!(
-            resolver.list_groups(Some("numerical")),
+            resolver.list_groups(Some("numerical")).unwrap(),
             "1-2,03".parse::<NodeSet>().unwrap()
         );
 
@@ -732,7 +744,7 @@ mod tests {
         );
 
         assert_eq!(
-            resolver.list_groups(Some("local")),
+            resolver.list_groups(Some("local")).unwrap(),
             "compute,gpu,all,adm,io,mds,oss,[1-2],03"
                 .parse::<NodeSet>()
                 .unwrap()
@@ -744,14 +756,14 @@ mod tests {
         );
 
         assert_eq!(
-            resolver.list_groups(Some("rack1")),
+            resolver.list_groups(Some("rack1")).unwrap(),
             "rack1_switches[1-4],rack1_nodes[1-4]"
                 .parse::<NodeSet>()
                 .unwrap()
         );
 
         assert_eq!(
-            resolver.list_groups(Some("rack2")),
+            resolver.list_groups(Some("rack2")).unwrap(),
             "rack2_switches[1-4],rack2_nodes[1-4]"
                 .parse::<NodeSet>()
                 .unwrap()
@@ -761,5 +773,47 @@ mod tests {
             resolver.resolve(Some("rack1"), "nodes").unwrap(),
             "rack1_nodes[1-4]".parse::<NodeSet>().unwrap()
         );
+    }
+
+    #[test]
+    fn test_list_command_failure() {
+        let config = "[failing]\nmap: echo node1\nlist: exit 3\n";
+        let mut resolver = Resolver::default();
+        resolver.add_sources(
+            MainGroupConfig::from_reader(config.as_bytes()).expect("the configuration is valid"),
+        );
+
+        assert!(matches!(
+            resolver.list_groups(Some("failing")),
+            Err(NodeSetParseError::Command(_))
+        ));
+        assert!(matches!(
+            resolver.list_all_groups().next(),
+            Some(Err(NodeSetParseError::Command(_)))
+        ));
+        assert!(matches!(
+            Parser::with_resolver(&resolver, None).parse("@failing:*"),
+            Err(NodeSetParseError::Command(_))
+        ));
+
+        assert!(resolver
+            .list_groups(Some("missing"))
+            .expect("a source which does not exist has no group")
+            .is_empty());
+    }
+
+    #[test]
+    fn test_find_files_with_ext() {
+        let dir = tempfile::tempdir().expect("a temporary directory can be created");
+        for name in ["a.yaml", "b.conf", "c"] {
+            std::fs::write(dir.path().join(name), "").expect("the file can be written");
+        }
+        std::fs::create_dir(dir.path().join("d.yaml")).expect("the directory can be created");
+
+        assert_eq!(
+            find_files_with_ext(dir.path(), "yaml"),
+            vec![dir.path().join("a.yaml")]
+        );
+        assert!(find_files_with_ext(&dir.path().join("missing"), "yaml").is_empty());
     }
 }
