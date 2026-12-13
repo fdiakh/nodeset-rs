@@ -1,4 +1,4 @@
-use super::fold::{fold_products, fold_rows, Row};
+use super::fold::{Row, fold_products, fold_rows};
 use super::idset::IdRangeProduct;
 use std::cmp::Ordering;
 

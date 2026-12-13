@@ -1,6 +1,6 @@
+use super::NodeSet;
 use super::nodeset::ConfigurationError;
 use super::parsers::Parser;
-use super::NodeSet;
 use crate::NodeSetParseError;
 use ini::Properties;
 use log::debug;
@@ -796,10 +796,12 @@ mod tests {
             Err(NodeSetParseError::Command(_))
         ));
 
-        assert!(resolver
-            .list_groups(Some("missing"))
-            .expect("a source which does not exist has no group")
-            .is_empty());
+        assert!(
+            resolver
+                .list_groups(Some("missing"))
+                .expect("a source which does not exist has no group")
+                .is_empty()
+        );
     }
 
     #[test]
