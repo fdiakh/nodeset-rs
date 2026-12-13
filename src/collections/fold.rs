@@ -489,7 +489,7 @@ impl Boxes {
                             Some(source) => std::mem::replace(source, IdRange::new()),
                             None => {
                                 let mut range = IdRangeBuilder::default();
-                                for interval in description[1..].chunks_exact(2) {
+                                for interval in description[1..].as_chunks::<2>().0 {
                                     range.push_range(interval[0], interval[1] - 1);
                                 }
                                 range.build()
@@ -556,7 +556,7 @@ impl Boxes {
     /// Returns whether `range` is the range that a box has on its first axis
     fn has_range(&self, number: usize, range: &IdRange) -> bool {
         let description = &self.descriptions[self.start(number)..self.entries[number].end];
-        let mut intervals = description[1..].chunks_exact(2);
+        let mut intervals = description[1..].as_chunks::<2>().0.iter();
         let mut same = true;
         range.for_each_interval(|first, last| {
             same &= intervals

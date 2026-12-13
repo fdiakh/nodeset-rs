@@ -30,7 +30,7 @@ pub struct IdRangeBuilder {
 #[derive(Debug, Clone)]
 pub struct IdRangeIter<'a> {
     /// Remaining intervals
-    intervals: std::slice::ChunksExact<'a, u32>,
+    intervals: std::slice::Iter<'a, [u32; 2]>,
     /// Remaining indexes of the current interval
     indexes: std::ops::Range<u32>,
 }
@@ -304,17 +304,19 @@ impl IdRange {
         }
     }
 
-    /// Returns the intervals as slices of their two bounds
-    fn intervals(&self) -> std::slice::ChunksExact<'_, u32> {
-        self.bounds.chunks_exact(2)
+    /// Returns the intervals as arrays of their two bounds
+    fn intervals(&self) -> std::slice::Iter<'_, [u32; 2]> {
+        self.bounds.as_chunks().0.iter()
     }
 }
 
 /// Returns the number of indexes of intervals given by their bounds
 fn count(bounds: &[u32]) -> usize {
     bounds
-        .chunks_exact(2)
-        .map(|interval| (interval[1] - interval[0]) as usize)
+        .as_chunks()
+        .0
+        .iter()
+        .map(|[start, end]| (end - start) as usize)
         .sum()
 }
 
