@@ -345,6 +345,42 @@ impl NodeSet {
         self.bases.is_empty()
     }
 
+    /// Returns whether the set contains the node named `node`
+    ///
+    /// `node` must be the name of one node such as `node12`. Anything else
+    /// fails with `NodeSetParseError::NodeName`, including nodeset
+    /// expressions which designate a single node such as `node[12]`. Groups
+    /// are not resolved.
+    pub fn contains(&self, node: &str) -> Result<bool, NodeSetParseError> {
+        let Some(name) = Parser::split_plain_name(node) else {
+            return self.contains_parsed(node);
+        };
+
+        let base: &dyn Dimensions = &name.base();
+        Ok(match self.bases.get(base) {
+            None => false,
+            Some(IdSetKind::None) => true,
+            Some(IdSetKind::Single(range)) => {
+                name.ranks().first().is_some_and(|id| range.contains(*id))
+            }
+            Some(IdSetKind::Multiple(set)) => set.contains(name.ranks()),
+        })
+    }
+
+    /// Returns whether the set contains the node named `node`, for any form
+    /// of node name
+    ///
+    /// Fails with `NodeSetParseError::NodeName` if `node` is not the name of
+    /// one node.
+    fn contains_parsed(&self, node: &str) -> Result<bool, NodeSetParseError> {
+        match Parser::default().parse(node) {
+            Ok(parsed) if parsed.len() == 1 && parsed.to_string() == node => {
+                Ok(!parsed.intersection(self).is_empty())
+            }
+            _ => Err(NodeSetParseError::NodeName(node.to_string())),
+        }
+    }
+
     /// Returns an iterator over all elements of the set
     pub fn iter(&self) -> NodeSetIter<'_> {
         NodeSetIter::new(self)
@@ -985,6 +1021,11 @@ pub enum NodeSetParseError {
     /// Padding sizes at both ends of a range do not match (ie `[01-003]`).
     #[error("mismatched padding: '{0}'")]
     Padding(String),
+
+    /// A string which should be the name of one node is something else, such
+    /// as a nodeset expression.
+    #[error("'{0}' is not a valid node name")]
+    NodeName(String),
 
     /// A reference was made to a group source that does not exist.
     #[error("Unknown group source: '{0}'")]
@@ -1746,6 +1787,102 @@ mod tests {
             assert!(nodes.next().is_none());
             assert_eq!(nodes.len(), 0);
         }
+    }
+
+    #[test]
+    fn test_nodeset_contains() {
+        let ns = set("a[1-5,8-9],b1");
+        for node in ["a1", "a5", "a8", "a9", "b1"] {
+            assert!(has(&ns, node), "{node} should be in {ns}");
+        }
+        for node in ["a0", "a6", "a7", "a10", "b2", "c1"] {
+            assert!(!has(&ns, node), "{node} should not be in {ns}");
+        }
+    }
+
+    #[test]
+    fn test_nodeset_contains_padded() {
+        let ns = set("node[01-03],n1");
+        for node in ["node01", "node03", "n1"] {
+            assert!(has(&ns, node), "{node} should be in {ns}");
+        }
+        for node in ["node1", "node001", "n01"] {
+            assert!(!has(&ns, node), "{node} should not be in {ns}");
+        }
+    }
+
+    #[test]
+    fn test_nodeset_contains_names_and_suffixes() {
+        let ns = set("login,node[1-2]-ib,a1");
+        for node in ["login", "node1-ib", "node2-ib", "a1"] {
+            assert!(has(&ns, node), "{node} should be in {ns}");
+        }
+        for node in ["logi", "login1", "node1", "node3-ib", "node1-ib1", "a"] {
+            assert!(!has(&ns, node), "{node} should not be in {ns}");
+        }
+    }
+
+    #[test]
+    fn test_nodeset_contains_several_ids() {
+        let ns = set("r1c1,r2c2,s[1-3]p[1-4],s5p7");
+        for node in ["r1c1", "r2c2", "s2p3", "s3p4", "s5p7"] {
+            assert!(has(&ns, node), "{node} should be in {ns}");
+        }
+        for node in ["r1c2", "r2c1", "s5p4", "s2p7", "r1", "r1c1n1"] {
+            assert!(!has(&ns, node), "{node} should not be in {ns}");
+        }
+    }
+
+    #[test]
+    fn test_nodeset_contains_unusual_names() {
+        let ns = set("a1b2c3d4e[5-6],[2-3]y,1a,1-5");
+        for node in ["a1b2c3d4e5", "a1b2c3d4e6", "2y", "1a", "3"] {
+            assert!(has(&ns, node), "{node} should be in {ns}");
+        }
+        for node in ["a1b2c3d4e7", "a1b2c3d4", "4y", "2a", "6", "5-1"] {
+            assert!(!has(&ns, node), "{node} should not be in {ns}");
+        }
+    }
+
+    #[test]
+    fn test_nodeset_contains_expressions() {
+        let ns = set("node[1-2],a1,a2,1-5");
+        for node in [
+            "",
+            "node[1-2]",
+            "node[1]",
+            "node[1-",
+            "a1,a2",
+            "a1 a2",
+            "a1 & a1",
+            "1-5",
+            "@group",
+            " a1",
+            "a1 ",
+        ] {
+            assert!(
+                matches!(ns.contains(node), Err(NodeSetParseError::NodeName(name)) if name == node),
+                "'{node}' should not be accepted as a node name"
+            );
+        }
+    }
+
+    #[test]
+    fn test_nodeset_contains_all_nodes() {
+        let ns = set("a[1-3],r1c[1-2],z,[2-3]y,a1b2c3d4e[5-6],node[01-10]-ib,5-1,7");
+        let other = set("a[4-6],r1c[3-4],x,[4-5]y,a1b2c3d4e[7-8],node[1-9]-ib,6-1,8");
+
+        for node in &ns {
+            assert!(has(&ns, &node), "{node} should be in {ns}");
+        }
+        for node in &other {
+            assert!(!has(&ns, &node), "{node} should not be in {ns}");
+        }
+    }
+
+    fn has(ns: &NodeSet, node: &str) -> bool {
+        ns.contains(node)
+            .expect("the string should be the name of a node")
     }
 
     fn set(ns: &str) -> NodeSet {
