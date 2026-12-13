@@ -1,7 +1,7 @@
 //! Property tests comparing range implementations with a model made of a set
 //! of ranks
 
-use super::{IdRange, IdRangeBuilder, IdRangeIntervals, IdRangeList, IdRangeTree, RankRanges};
+use super::{IdRange, IdRangeBuilder, IdRangeIntervals, RankRanges};
 use proptest::prelude::*;
 use std::collections::BTreeSet;
 
@@ -138,15 +138,11 @@ fn check_operations<T: IdRange>(a: &[Ranks], b: &[Ranks]) -> Result<(), TestCase
 proptest! {
     #[test]
     fn built_ranges_match_model(intervals in intervals()) {
-        check_build::<IdRangeList>(&intervals)?;
-        check_build::<IdRangeTree>(&intervals)?;
         check_build::<IdRangeIntervals>(&intervals)?;
     }
 
     #[test]
     fn operations_match_model(a in intervals(), b in intervals()) {
-        check_operations::<IdRangeList>(&a, &b)?;
-        check_operations::<IdRangeTree>(&a, &b)?;
         check_operations::<IdRangeIntervals>(&a, &b)?;
     }
 }

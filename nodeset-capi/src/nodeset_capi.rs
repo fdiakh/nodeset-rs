@@ -1,12 +1,12 @@
 use anyhow::Result;
-use nodeset::{IdRangeList, NodeSetIter as RustNodeSetIter, Resolver};
+use nodeset::{IdRangeIntervals, NodeSetIter as RustNodeSetIter, Resolver};
 use std::ffi::{c_int, CStr, CString};
 
 use std::os::raw::c_char;
 
 const DEFAULT_ERROR: &str = "Unknown error";
 
-type NodeSet = nodeset::NodeSet<IdRangeList>;
+type NodeSet = nodeset::NodeSet<IdRangeIntervals>;
 
 #[no_mangle]
 /// Initialize the group resolver with default settings
@@ -278,7 +278,7 @@ pub unsafe extern "C" fn ns_difference(
 
 /// An iterator over nodes in a nodeset
 pub struct NodeSetIter<'a> {
-    iter: *mut RustNodeSetIter<'a, IdRangeList>,
+    iter: *mut RustNodeSetIter<'a, IdRangeIntervals>,
     has_error: bool,
 }
 
@@ -288,8 +288,8 @@ impl<'a> NodeSetIter<'a> {
         // the iterator
         let iter = unsafe {
             std::mem::transmute::<
-                *mut RustNodeSetIter<IdRangeList>,
-                *mut RustNodeSetIter<'a, IdRangeList>,
+                *mut RustNodeSetIter<IdRangeIntervals>,
+                *mut RustNodeSetIter<'a, IdRangeIntervals>,
             >(Box::into_raw(Box::new(nodeset.iter())))
         };
         Self {

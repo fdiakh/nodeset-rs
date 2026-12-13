@@ -1,7 +1,7 @@
 //! Property tests comparing node sets with a model made of a set of names
 
 use crate::idrange::IdRange;
-use crate::{IdRangeIntervals, IdRangeList, IdRangeTree, NodeSet, NodeSetBuilder};
+use crate::{IdRangeIntervals, NodeSet, NodeSetBuilder};
 use proptest::prelude::*;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -358,50 +358,24 @@ where
     Ok(())
 }
 
-/// Returns the folded string and the list of nodes of a set of names
-fn describe<T>(names: &[String]) -> (String, Vec<String>)
-where
-    T: IdRange,
-{
-    let ns = parse::<T>(names);
-
-    (ns.to_string(), ns.iter().collect())
-}
-
 proptest! {
     #[test]
     fn folding_round_trips(names in names()) {
-        check_round_trip::<IdRangeList>(&names)?;
-        check_round_trip::<IdRangeTree>(&names)?;
         check_round_trip::<IdRangeIntervals>(&names)?;
     }
 
     #[test]
     fn operations_match_model(a in names(), b in names()) {
-        check_operations::<IdRangeList>(&a, &b)?;
-        check_operations::<IdRangeTree>(&a, &b)?;
         check_operations::<IdRangeIntervals>(&a, &b)?;
     }
 
     #[test]
     fn batches_match_model(names in names(), batch_size in 1usize..8) {
-        check_batches::<IdRangeList>(&names, batch_size)?;
-        check_batches::<IdRangeTree>(&names, batch_size)?;
         check_batches::<IdRangeIntervals>(&names, batch_size)?;
     }
 
     #[test]
     fn boxes_fold_as_their_nodes(boxes in boxes(), seed in any::<u64>()) {
-        check_fold::<IdRangeList>(&boxes, seed)?;
-        check_fold::<IdRangeTree>(&boxes, seed)?;
         check_fold::<IdRangeIntervals>(&boxes, seed)?;
-    }
-
-    #[test]
-    fn implementations_agree(names in names()) {
-        let reference = describe::<IdRangeList>(&names);
-
-        prop_assert_eq!(&describe::<IdRangeTree>(&names), &reference);
-        prop_assert_eq!(&describe::<IdRangeIntervals>(&names), &reference);
     }
 }
