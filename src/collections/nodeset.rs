@@ -476,9 +476,8 @@ impl NodeSet {
         for (dimname, set) in self.bases.iter() {
             if let Some(oset) = other.bases.get(dimname) {
                 match (set, oset) {
-                    (IdSetKind::None, IdSetKind::None) => continue,
-                    (_, IdSetKind::None) => {
-                        dimnames.insert(dimname.clone(), set.clone());
+                    (IdSetKind::None, IdSetKind::None) => {
+                        dimnames.insert(dimname.clone(), IdSetKind::None);
                     }
                     (IdSetKind::Single(set), IdSetKind::Single(oset)) => {
                         let result = set.intersection(oset);
@@ -1645,6 +1644,16 @@ mod tests {
         assert_eq!(parse_to_fold("a3,a1 - a2").unwrap(), "a[1,3]");
         assert_eq!(parse_to_fold("(a3,a1) ^ (a2 a1)").unwrap(), "a[2-3]");
         assert_eq!(parse_to_fold("a5,a1,a9 & a[1-5]").unwrap(), "a[1,5]");
+    }
+
+    #[test]
+    fn test_nodeset_intersection_names() {
+        assert_eq!(parse_to_fold("a & a").unwrap(), "a");
+        assert_eq!(
+            parse_to_fold("(login,node[1-2]) & (login,node2,z)").unwrap(),
+            "login,node2"
+        );
+        assert_eq!(parse_to_fold("login & node1").unwrap(), "");
     }
 
     #[test]
