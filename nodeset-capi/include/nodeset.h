@@ -6,25 +6,16 @@
 
 
 /**
+ * An unordered collection of nodes indexed in one or more dimensions.
+ *
+ * The ids of nodes are stored as intervals of contiguous ids.
+ */
+typedef struct NodeSet NodeSet;
+
+/**
  * An iterator over nodes in a nodeset
  */
 typedef struct NodeSetIter NodeSetIter;
-
-/**
- * An unordered collection of nodes indexed in one or more dimensions.
- *
- * Two implementations are provided:
- * * `NodeSet<IdRangeList>` which stores node indices in Vecs
- * * `NodeSet<IdRangeTree>` which stores node indices in BTrees
- *
- * By default `IdRangeList` are used as they are faster to build for one shot
- * operations which are the most common, especially when using the CLI.
- * However, if many updates are performed on a large NodeSet `IdRangeTree` may
- * more efficient especially for one-dimensional NodeSets.
- */
-typedef struct NodeSet_IdRangeList NodeSet_IdRangeList;
-
-typedef struct NodeSet_IdRangeList NodeSet;
 
 /**
  * Initialize the group resolver with default settings
@@ -55,7 +46,7 @@ int init_default_resolver(char **error);
  * `nodeset` must be a valid nodeset returned by this library.
  *
  */
-size_t ns_count(NodeSet *nodeset);
+size_t ns_count(struct NodeSet *nodeset);
 
 /**
  * Compute the difference of two nodesets
@@ -70,7 +61,7 @@ size_t ns_count(NodeSet *nodeset);
  * The resulting nodeset must be freed by calling `ns_free_nodeset()`.
  *
  */
-NodeSet *ns_difference(NodeSet *nodeset1, NodeSet *nodeset2);
+struct NodeSet *ns_difference(struct NodeSet *nodeset1, struct NodeSet *nodeset2);
 
 /**
  * Compute a folded representation of a nodeset
@@ -84,7 +75,7 @@ NodeSet *ns_difference(NodeSet *nodeset1, NodeSet *nodeset2);
  * `nodeset` must be a valid nodeset returned by this library.
  *
  */
-char *ns_fold(NodeSet *nodeset, char **error);
+char *ns_fold(struct NodeSet *nodeset, char **error);
 
 /**
  * Free an error string returned by any function in this library
@@ -138,7 +129,7 @@ void ns_free_node_list(char **nodes, size_t len);
  * `nodeset` must be a valid nodeset returned by this library.
  *
  */
-void ns_free_nodeset(NodeSet *nodeset);
+void ns_free_nodeset(struct NodeSet *nodeset);
 
 /**
  * Compute the intersection of two nodesets
@@ -153,7 +144,7 @@ void ns_free_nodeset(NodeSet *nodeset);
  *  The resulting nodeset must be freed by calling `ns_free_nodeset()`.
  *
  */
-NodeSet *ns_intersection(NodeSet *nodeset1, NodeSet *nodeset2);
+struct NodeSet *ns_intersection(struct NodeSet *nodeset1, struct NodeSet *nodeset2);
 
 /**
  * Create an iterator over the nodes in a nodeset.
@@ -167,7 +158,7 @@ NodeSet *ns_intersection(NodeSet *nodeset1, NodeSet *nodeset2);
  * must not be freed until the iterator is freed.
  *
  */
-struct NodeSetIter *ns_iter(NodeSet *nodeset);
+struct NodeSetIter *ns_iter(struct NodeSet *nodeset);
 
 /**
  * Get the next node from an iterator
@@ -245,8 +236,9 @@ int ns_list(const char *nodeset, size_t *len, char ***nodes, char **error);
  *
  * The caller must free the error string by calling `ns_free_error()` in case
  * of error.
+ *
  */
-NodeSet *ns_parse(const char *nodeset, char **error);
+struct NodeSet *ns_parse(const char *nodeset, char **error);
 
 /**
  * Compute the symmetric difference of two nodesets
@@ -261,7 +253,7 @@ NodeSet *ns_parse(const char *nodeset, char **error);
  * The resulting nodeset must be freed by calling `ns_free_nodeset()`.
  *
  */
-NodeSet *ns_symmetric_difference(NodeSet *nodeset1, NodeSet *nodeset2);
+struct NodeSet *ns_symmetric_difference(struct NodeSet *nodeset1, struct NodeSet *nodeset2);
 
 /**
  * Compute the union of two nodesets
@@ -276,4 +268,4 @@ NodeSet *ns_symmetric_difference(NodeSet *nodeset1, NodeSet *nodeset2);
  *  The resulting nodeset must be freed by calling `ns_free_nodeset()`.
  *
  */
-NodeSet *ns_union(NodeSet *nodeset1, NodeSet *nodeset2);
+struct NodeSet *ns_union(struct NodeSet *nodeset1, struct NodeSet *nodeset2);
