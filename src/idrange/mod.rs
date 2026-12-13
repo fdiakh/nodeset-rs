@@ -166,8 +166,13 @@ impl AffixIdRangeStep {
                 return Err(RangeStepError::Overflow);
             }
             let low_bound = pow10(low.pad);
+            idrs.end = idrs
+                .end
+                .checked_mul(low_bound)
+                .and_then(|end| end.checked_add(low.value))
+                .filter(|end| *end <= MAX_U32_ID)
+                .ok_or(RangeStepError::Overflow)?;
             idrs.start = idrs.start * low_bound + low.value;
-            idrs.end = idrs.end.saturating_mul(low_bound).saturating_add(low.value);
             idrs.step = idrs.step.saturating_mul(low_bound);
         };
 

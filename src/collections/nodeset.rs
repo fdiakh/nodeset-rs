@@ -1880,6 +1880,23 @@ mod tests {
         }
     }
 
+    #[test]
+    fn test_nodeset_affix_overflow() {
+        for ns in [
+            "a[3183856-3183857]184",
+            "a[4294967-4294968]999",
+            "a[3183856]185",
+            "a3183856185",
+            "9[1-2]184000000",
+        ] {
+            let parsed = ns.parse::<NodeSet>();
+            assert!(parsed.is_err(), "{ns} should be rejected: {parsed:?}");
+        }
+
+        assert_eq!(set("a[1-2]184").to_string(), "a[1184,2184]");
+        assert_eq!(set("a[3183856]184").to_string(), "a3183856184");
+    }
+
     fn has(ns: &NodeSet, node: &str) -> bool {
         ns.contains(node)
             .expect("the string should be the name of a node")
