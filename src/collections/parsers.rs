@@ -388,7 +388,7 @@ impl<'a> Parser<'a> {
                             let groups = match &groups {
                                 Some(groups) => groups,
                                 None => {
-                                    all_groups = resolver.list_groups(source.as_deref());
+                                    all_groups = resolver.list_groups(source.as_deref())?;
                                     &all_groups
                                 }
                             };
