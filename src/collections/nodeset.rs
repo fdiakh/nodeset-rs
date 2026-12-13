@@ -1022,6 +1022,38 @@ mod tests {
     }
 
     #[test]
+    fn test_nodeset_dangling_operator() {
+        for expression in [
+            "a1,",
+            "a1&",
+            "a1 !",
+            "a1 ^ ",
+            "a1 - ",
+            "(a1&)",
+            "a1,(a2,)",
+            "r1c1,r1c2,",
+        ] {
+            assert!(parse_to_fold(expression).is_err(), "{expression:?}");
+        }
+    }
+
+    #[test]
+    fn test_nodeset_surrounding_spaces() {
+        for (expression, expected) in [
+            ("a1 ", "a1"),
+            (" a1 , a2 ", "a[1-2]"),
+            ("(a1 )", "a1"),
+            ("a1 -", "-,a1"),
+        ] {
+            assert_eq!(
+                parse_to_fold(expression).expect("the expression should be valid"),
+                expected,
+                "{expression:?}"
+            );
+        }
+    }
+
+    #[test]
     fn test_nodeset_parse() {
         let id1: NodeSet = "x[1-10/2,5]y[1-7]z3,x[1-10/2,5]y[1-7]z2".parse().unwrap();
         let id2: NodeSet = "x[2-5]y7z[2,3]".parse().unwrap();

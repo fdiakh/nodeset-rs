@@ -100,7 +100,7 @@ impl<'a> Parser<'a> {
         let mut op = None;
         let mut missing_op = false;
 
-        loop {
+        let missing_term = loop {
             if let (Some(union), Some(',' | ' ')) = (&mut union, op) {
                 if let Some(after_name) = Self::add_plain_name(rest, union, false) {
                     (rest, op) = opt(Self::op).parse(after_name)?;
@@ -110,7 +110,10 @@ impl<'a> Parser<'a> {
 
             let (after_term, term) = match self.term(rest) {
                 Ok(parsed) => parsed,
-                Err(nom::Err::Error(_)) => break,
+                Err(nom::Err::Error(_)) => {
+                    let ends = rest.is_empty() || rest.starts_with(')');
+                    break ends && op.is_some_and(|operator| operator != ' ');
+                }
                 Err(e) => return Err(e),
             };
             let (after_op, next_op) = opt(Self::op).parse(after_term)?;
@@ -141,9 +144,9 @@ impl<'a> Parser<'a> {
                 }
             }
             op = next_op;
-        }
+        };
 
-        if missing_op {
+        if missing_op || missing_term {
             return Err(nom::Err::Error(CustomError::NodeSetError(
                 NodeSetParseError::Generic(i.to_string()),
             )));
