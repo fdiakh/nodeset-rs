@@ -14,16 +14,17 @@ use std::borrow::Borrow;
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::fmt;
+use std::ops::{BitAnd, BitOr, BitXor, Sub};
 
 /// An unordered collection of nodes indexed in one or more dimensions.
 ///
 /// The ids of nodes are stored as intervals of contiguous ids.
-#[derive(Debug, Clone, Default, Eq, PartialEq)]
+#[derive(Debug, Clone, Default, Eq, PartialEq, Hash)]
 pub struct NodeSet {
     pub(crate) bases: BTreeMap<NodeSetDimensions, IdSetKind>,
 }
 
-#[derive(Debug, Clone, Eq, PartialEq)]
+#[derive(Debug, Clone, Eq, PartialEq, Hash)]
 pub(crate) enum IdSetKind {
     None,
     Single(IdRange),
@@ -35,6 +36,10 @@ pub(crate) enum IdSetKind {
 ///
 /// This iterator is created by the `iter` method on `NodeSet`.
 pub struct NodeSetIter<'a> {
+    /// Set whose nodes are iterated
+    set: &'a NodeSet,
+    /// Number of nodes returned so far
+    yielded: usize,
     /// Remaining base names of the set
     dim_iter: std::collections::btree_map::Iter<'a, NodeSetDimensions, IdSetKind>,
     /// Base name which `products` belong to
@@ -46,9 +51,12 @@ pub struct NodeSetIter<'a> {
 }
 
 impl<'a> NodeSetIter<'a> {
-    fn new(dims: &'a BTreeMap<NodeSetDimensions, IdSetKind>) -> Self {
+    /// Returns an iterator positioned before the first node of `set`
+    fn new(set: &'a NodeSet) -> Self {
         Self {
-            dim_iter: dims.iter(),
+            set,
+            yielded: 0,
+            dim_iter: set.bases.iter(),
             dims: None,
             products: [].iter(),
             names: None,
@@ -88,6 +96,7 @@ impl<'a> NodeSetIter<'a> {
             };
         }
 
+        self.yielded += 1;
         self.names.as_ref().map(|names| names.name.as_slice())
     }
 }
@@ -98,6 +107,22 @@ impl Iterator for NodeSetIter<'_> {
     fn next(&mut self) -> Option<Self::Item> {
         self.next_bytes()
             .map(|name| String::from_utf8(name.to_vec()).expect("node names should be valid UTF-8"))
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        let remaining = self.set.len() - self.yielded;
+        (remaining, Some(remaining))
+    }
+}
+
+impl ExactSizeIterator for NodeSetIter<'_> {}
+
+impl<'a> IntoIterator for &'a NodeSet {
+    type Item = String;
+    type IntoIter = NodeSetIter<'a>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.iter()
     }
 }
 
@@ -229,6 +254,74 @@ impl<'a> ProductNames<'a> {
     }
 }
 
+/// Returns the union of two sets
+impl BitOr<&NodeSet> for &NodeSet {
+    type Output = NodeSet;
+
+    fn bitor(self, other: &NodeSet) -> NodeSet {
+        self.union(other)
+    }
+}
+
+/// Returns the intersection of two sets
+impl BitAnd<&NodeSet> for &NodeSet {
+    type Output = NodeSet;
+
+    fn bitand(self, other: &NodeSet) -> NodeSet {
+        self.intersection(other)
+    }
+}
+
+/// Returns the nodes of the first set which are not in the second one
+impl Sub<&NodeSet> for &NodeSet {
+    type Output = NodeSet;
+
+    fn sub(self, other: &NodeSet) -> NodeSet {
+        self.difference(other)
+    }
+}
+
+/// Returns the nodes which are in only one of two sets
+impl BitXor<&NodeSet> for &NodeSet {
+    type Output = NodeSet;
+
+    fn bitxor(self, other: &NodeSet) -> NodeSet {
+        self.symmetric_difference(other)
+    }
+}
+
+/// Adds the nodes of each set
+impl Extend<NodeSet> for NodeSet {
+    fn extend<I: IntoIterator<Item = NodeSet>>(&mut self, sets: I) {
+        self.extend_from(sets);
+    }
+}
+
+/// Adds the nodes of each set
+impl<'a> Extend<&'a NodeSet> for NodeSet {
+    fn extend<I: IntoIterator<Item = &'a NodeSet>>(&mut self, sets: I) {
+        self.extend_from(sets);
+    }
+}
+
+/// Returns the union of all sets
+impl FromIterator<NodeSet> for NodeSet {
+    fn from_iter<I: IntoIterator<Item = NodeSet>>(sets: I) -> Self {
+        let mut union = NodeSet::new();
+        union.extend_from(sets);
+        union
+    }
+}
+
+/// Returns the union of all sets
+impl<'a> FromIterator<&'a NodeSet> for NodeSet {
+    fn from_iter<I: IntoIterator<Item = &'a NodeSet>>(sets: I) -> Self {
+        let mut union = NodeSet::new();
+        union.extend_from(sets);
+        union
+    }
+}
+
 impl NodeSet {
     /// Returns an empty set
     pub fn new() -> Self {
@@ -254,7 +347,7 @@ impl NodeSet {
 
     /// Returns an iterator over all elements of the set
     pub fn iter(&self) -> NodeSetIter<'_> {
-        NodeSetIter::new(&self.bases)
+        NodeSetIter::new(self)
     }
 
     /// Folds and deduplicates the internal representation of the set
@@ -287,6 +380,15 @@ impl NodeSet {
     /// to it
     pub fn into_builder(self) -> NodeSetBuilder {
         NodeSetBuilder::from(self)
+    }
+
+    /// Adds the nodes of each of `sets` to the set
+    fn extend_from<S: Borrow<NodeSet>>(&mut self, sets: impl IntoIterator<Item = S>) {
+        let mut builder = std::mem::take(self).into_builder();
+        for set in sets {
+            builder.extend(set.borrow());
+        }
+        *self = builder.into_nodeset();
     }
 
     /// Adds the nodes of `other` to the set
@@ -1555,5 +1657,90 @@ mod tests {
                 .collect::<Vec<_>>(),
             vec!["a2", "a1a1", "a0a", "h1", "z"]
         );
+    }
+
+    #[test]
+    fn test_nodeset_into_iterator() {
+        let ns = set("a[1-3],r1c[1-2],z");
+        let mut nodes = Vec::new();
+        for node in &ns {
+            nodes.push(node);
+        }
+        assert_eq!(nodes, ns.iter().collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn test_nodeset_operators() {
+        for (a, b) in [
+            ("a[1-5],b1", "a[3-8],c1"),
+            ("r[1-3]c[1-3]", "r[2-4]c[2-4],z"),
+        ] {
+            let (a, b) = (set(a), set(b));
+            assert_eq!(&a | &b, a.union(&b));
+            assert_eq!(&a & &b, a.intersection(&b));
+            assert_eq!(&a - &b, a.difference(&b));
+            assert_eq!(&a ^ &b, a.symmetric_difference(&b));
+        }
+    }
+
+    #[test]
+    fn test_nodeset_collect_sets() {
+        let sets = [set("a[1-2],r1c1"), set("a[2-3],z"), set("r1c2,r2c[1-2]")];
+        let expected = "a[1-3],r[1-2]c[1-2],z";
+
+        assert_eq!(sets.iter().collect::<NodeSet>().to_string(), expected);
+        assert_eq!(
+            sets.clone().into_iter().collect::<NodeSet>().to_string(),
+            expected
+        );
+        assert_eq!(
+            Vec::<NodeSet>::new().into_iter().collect::<NodeSet>(),
+            NodeSet::new()
+        );
+
+        let mut ns = set("a[4-5],r3c1");
+        ns.extend(&sets);
+        assert_eq!(ns.to_string(), "a[1-5],r[1-2]c[1-2],r3c1,z");
+
+        let mut ns = set("a[4-5],r3c1");
+        ns.extend(sets);
+        assert_eq!(ns.to_string(), "a[1-5],r[1-2]c[1-2],r3c1,z");
+    }
+
+    #[test]
+    fn test_nodeset_hash() {
+        let mut sets = std::collections::HashSet::new();
+        sets.insert(set("a[1-3],r1c[1-2],r2c[1-2],z"));
+        sets.insert(set("z,r[1-2]c2,a3,r[1-2]c1,a[1-2]"));
+        sets.insert(set("a[1-3]"));
+
+        assert_eq!(sets.len(), 2);
+        assert!(sets.contains(&set("z,a[1-3],r[1-2]c[1-2]")));
+    }
+
+    #[test]
+    fn test_nodeset_iter_len() {
+        for ns in [
+            "a[1-5,8]",
+            "r[1-2]c[1-3],r5c7",
+            "a,b,c",
+            "a[1-2],r1c[1-2],z",
+            "",
+        ] {
+            let ns = set(ns);
+            let mut nodes = ns.iter();
+            for remaining in (1..=ns.len()).rev() {
+                assert_eq!(nodes.len(), remaining);
+                assert!(nodes.next().is_some());
+            }
+            assert_eq!(nodes.len(), 0);
+            assert!(nodes.next().is_none());
+            assert_eq!(nodes.len(), 0);
+        }
+    }
+
+    fn set(ns: &str) -> NodeSet {
+        ns.parse()
+            .expect("the expression should be a valid nodeset")
     }
 }

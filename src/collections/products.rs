@@ -1,6 +1,7 @@
 use super::fold::{Row, fold_products, fold_rows};
 use super::idset::IdRangeProduct;
 use std::cmp::Ordering;
+use std::hash::{Hash, Hasher};
 
 /// Products of ranges which hold the ids of a set, along with whether they
 /// are the folded form of these ids
@@ -106,3 +107,9 @@ impl PartialEq for Products {
 }
 
 impl Eq for Products {}
+
+impl Hash for Products {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.items.hash(state);
+    }
+}

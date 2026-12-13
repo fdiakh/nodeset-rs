@@ -7,7 +7,7 @@ use super::nodeset::NodeSetDimensions;
 use super::products::Products;
 
 /// A product of IdRanges over multiple dimensions
-#[derive(Debug, Clone, Eq, PartialEq, Default)]
+#[derive(Debug, Clone, Eq, PartialEq, Default, Hash)]
 pub struct IdRangeProduct {
     pub(crate) ranges: Vec<IdRange>,
 }
@@ -64,7 +64,7 @@ impl Display for IdRangeProduct {
 /// A set of n-dimensional IDs
 ///
 /// Represented internally as a list of products of ranges of ids
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) struct IdSet {
     /// Products of ranges which hold the ids of the set
     products: Products,
