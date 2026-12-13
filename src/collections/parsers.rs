@@ -122,33 +122,27 @@ impl<'a> Parser<'a> {
             if missing_op {
                 continue;
             }
-            union = match (union, op) {
-                (None, _) => Some(term.into_builder()),
-                (Some(_), None) => {
-                    missing_op = true;
-                    None
+            match op {
+                _ if union.is_none() => union = Some(term.into_builder()),
+                None => missing_op = true,
+                Some(',' | ' ') => {
+                    if let Some(union) = &mut union {
+                        term.add_to(union);
+                    }
                 }
-                (Some(mut union), Some(',' | ' ')) => {
-                    term.add_to(&mut union);
-                    Some(union)
+                Some(operator) => {
+                    union = union.take().map(|left| {
+                        let (left, right) = (left.into_nodeset(), term.into_nodeset());
+                        match operator {
+                            '!' | '-' => left.difference(&right),
+                            '^' => left.symmetric_difference(&right),
+                            '&' => left.intersection(&right),
+                            _ => unreachable!(),
+                        }
+                        .into()
+                    });
                 }
-                (Some(union), Some('!' | '-')) => {
-                    Some(union.into_nodeset().difference(&term.into_nodeset()).into())
-                }
-                (Some(union), Some('^')) => Some(
-                    union
-                        .into_nodeset()
-                        .symmetric_difference(&term.into_nodeset())
-                        .into(),
-                ),
-                (Some(union), Some('&')) => Some(
-                    union
-                        .into_nodeset()
-                        .intersection(&term.into_nodeset())
-                        .into(),
-                ),
-                (Some(_), Some(_)) => unreachable!(),
-            };
+            }
             op = next_op;
         }
 
