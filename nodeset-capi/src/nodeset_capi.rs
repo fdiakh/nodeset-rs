@@ -36,7 +36,10 @@ pub unsafe extern "C" fn init_default_resolver(error: *mut *mut c_char) -> c_int
             if !error.is_null() {
                 unsafe {
                     *error = CString::new(format!("{}", e))
-                        .unwrap_or_else(|_| CString::new(DEFAULT_ERROR).unwrap())
+                        .unwrap_or_else(|_| {
+                            CString::new(DEFAULT_ERROR)
+                                .expect("the default error should not hold a NUL byte")
+                        })
                         .into_raw();
                 }
             }
@@ -390,7 +393,10 @@ unsafe fn ffi_error(rust_error: impl std::fmt::Debug, c_error: *mut *mut c_char)
     if !c_error.is_null() {
         unsafe {
             *c_error = CString::new(format!("{:?}", rust_error))
-                .unwrap_or_else(|_| CString::new(DEFAULT_ERROR).unwrap())
+                .unwrap_or_else(|_| {
+                    CString::new(DEFAULT_ERROR)
+                        .expect("the default error should not hold a NUL byte")
+                })
                 .into_raw();
         }
     }

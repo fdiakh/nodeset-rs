@@ -174,7 +174,7 @@ impl AffixIdRangeStep {
         let Some(high) = high else {
             return Ok(Self {
                 idrs,
-                high: IdRangeOffset::new(0, 0).unwrap(),
+                high: IdRangeOffset::new(0, 0).expect("an offset of 0 should be valid"),
             });
         };
 
