@@ -6,6 +6,7 @@ use nodeset::{NodeSet, Resolver};
 use std::io;
 use std::io::BufWriter;
 use std::io::Read;
+use std::io::Write;
 
 /// Size in bytes of the buffer through which lists of nodes are written to
 /// standard output
@@ -57,14 +58,22 @@ enum Commands {
 }
 
 fn main() -> Result<()> {
+    match run() {
+        Err(error) if is_closed_output(&error) => Ok(()),
+        result => result,
+    }
+}
+
+/// Runs the command given on the command line
+fn run() -> Result<()> {
     env_logger::init();
-    Resolver::set_global(Resolver::from_config()?).unwrap();
-    use std::io::Write;
+    Resolver::set_global(Resolver::from_config()?)
+        .expect("the global resolver should not be set before the command runs");
     let args = Cli::parse();
     match args.command {
         Commands::Fold { nodeset } => {
             let nodeset = nodeset_argument(nodeset)?;
-            println!("{}", nodeset);
+            writeln!(io::stdout(), "{}", nodeset)?;
         }
         Commands::List { nodeset, separator } => {
             let nodeset = nodeset_argument(nodeset)?;
@@ -84,7 +93,7 @@ fn main() -> Result<()> {
         }
         Commands::Count { nodeset } => {
             let nodeset = nodeset_argument(nodeset)?;
-            println!("{}", nodeset.len());
+            writeln!(io::stdout(), "{}", nodeset.len())?;
         }
         Commands::Groups {
             all_sources,
@@ -102,7 +111,8 @@ fn main() -> Result<()> {
         Commands::Sources {} => {
             let resolver = Resolver::get_global();
             for source in resolver.sources() {
-                println!(
+                writeln!(
+                    io::stdout(),
                     "{}{}",
                     source,
                     if source == resolver.default_source() {
@@ -110,7 +120,7 @@ fn main() -> Result<()> {
                     } else {
                         ""
                     }
-                );
+                )?;
             }
         }
     }
@@ -178,9 +188,19 @@ fn group_cmd(
         .sorted()
         .join("\n");
 
-    println!("{}", s);
+    writeln!(io::stdout(), "{}", s)?;
 
     Ok(())
+}
+
+/// Returns whether an error comes from writing to an output which its reader
+/// has closed
+fn is_closed_output(error: &eyre::Report) -> bool {
+    error.chain().any(|cause| {
+        cause
+            .downcast_ref::<io::Error>()
+            .is_some_and(|error| error.kind() == io::ErrorKind::BrokenPipe)
+    })
 }
 
 fn nodeset_argument(ns: Option<Vec<String>>) -> Result<NodeSet> {
