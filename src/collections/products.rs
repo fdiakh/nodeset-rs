@@ -1,6 +1,5 @@
 use super::fold::{fold_products, fold_rows, Row};
 use super::idset::IdRangeProduct;
-use crate::idrange::IdRange;
 use std::cmp::Ordering;
 
 /// Products of ranges which hold the ids of a set, along with whether they
@@ -9,31 +8,28 @@ use std::cmp::Ordering;
 /// Products are folded when they hold each id once and are the same,
 /// in the same order, for the same ids.
 #[derive(Debug, Clone)]
-pub(super) struct Products<T> {
+pub(super) struct Products {
     /// Products of ranges
-    items: Vec<IdRangeProduct<T>>,
+    items: Vec<IdRangeProduct>,
     /// Whether `items` are known to be folded
     folded: bool,
 }
 
-impl<T> Products<T> {
+impl Products {
     /// Returns the products
-    pub(super) fn as_slice(&self) -> &[IdRangeProduct<T>] {
+    pub(super) fn as_slice(&self) -> &[IdRangeProduct] {
         &self.items
     }
 }
 
-impl<T> Products<T>
-where
-    T: IdRange,
-{
+impl Products {
     /// Returns no product
     pub(super) fn new() -> Self {
         Self::from_unfolded(Vec::new())
     }
 
     /// Returns the given products, which may hold an id several times
-    pub(super) fn from_unfolded(items: Vec<IdRangeProduct<T>>) -> Self {
+    pub(super) fn from_unfolded(items: Vec<IdRangeProduct>) -> Self {
         Self {
             folded: items.len() < 2,
             items,
@@ -56,7 +52,7 @@ where
     }
 
     /// Adds a product
-    pub(super) fn push(&mut self, product: IdRangeProduct<T>) {
+    pub(super) fn push(&mut self, product: IdRangeProduct) {
         self.folded = self.items.is_empty();
         self.items.push(product);
     }
@@ -103,13 +99,10 @@ where
     }
 }
 
-impl<T> PartialEq for Products<T>
-where
-    T: PartialEq,
-{
+impl PartialEq for Products {
     fn eq(&self, other: &Self) -> bool {
         self.items == other.items
     }
 }
 
-impl<T> Eq for Products<T> where T: Eq {}
+impl Eq for Products {}

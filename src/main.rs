@@ -2,7 +2,7 @@ use auto_enums::auto_enum;
 use clap::{Parser, Subcommand};
 use eyre::{Context, Result};
 use itertools::Itertools;
-use nodeset::{IdRangeIntervals, NodeSet, Resolver};
+use nodeset::{NodeSet, Resolver};
 use std::io;
 use std::io::BufWriter;
 use std::io::Read;
@@ -132,9 +132,7 @@ fn group_cmd(
 
     #[auto_enum(Iterator)]
     let iter = if all {
-        all_groups = resolver
-            .list_all_groups::<IdRangeIntervals>()
-            .collect::<Vec<_>>();
+        all_groups = resolver.list_all_groups().collect::<Vec<_>>();
         all_groups.iter().flat_map(|(source, groups)| {
             let source = if *source == resolver.default_source() {
                 None
@@ -145,7 +143,7 @@ fn group_cmd(
             groups.iter().map(move |group| (source, group))
         })
     } else {
-        groups = resolver.list_groups::<IdRangeIntervals>(default_source.as_deref());
+        groups = resolver.list_groups(default_source.as_deref());
         groups
             .iter()
             .map(|group| (default_source.as_deref(), group))
@@ -153,7 +151,7 @@ fn group_cmd(
 
     let s = iter
         .filter_map(|(source, group)| {
-            let mut members = resolver.resolve::<IdRangeIntervals>(source, &group).ok()?;
+            let mut members = resolver.resolve(source, &group).ok()?;
 
             if let Some(filter) = &filter {
                 members = members.intersection(filter);

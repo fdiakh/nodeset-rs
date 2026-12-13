@@ -9,4 +9,3 @@ pub use collections::NodeSetIter;
 pub use collections::NodeSetParseError;
 pub use collections::Parser;
 pub use collections::Resolver;
-pub use idrange::IdRangeIntervals;

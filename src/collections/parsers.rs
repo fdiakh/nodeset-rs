@@ -2,9 +2,7 @@ use super::config::Resolver;
 use super::fold::{Row, ROW_WIDTH};
 use crate::collections::nodeset::Dimensions;
 use crate::collections::nodeset::NodeSetBuilder;
-use crate::idrange::{
-    AffixIdRangeStep, IdRange, IdRangeBuilder, IdRangeOffset, IdRangeStep, SingleId,
-};
+use crate::idrange::{AffixIdRangeStep, IdRangeBuilder, IdRangeOffset, IdRangeStep, SingleId};
 use crate::{NodeSet, NodeSetParseError};
 use auto_enums::auto_enum;
 use nom::bytes::complete::is_a;
@@ -85,10 +83,7 @@ impl<'a> Parser<'a> {
     }
 
     /// Parse a string into a nodeset
-    pub fn parse<T>(self, i: &str) -> Result<NodeSet<T>, NodeSetParseError>
-    where
-        T: IdRange,
-    {
+    pub fn parse(self, i: &str) -> Result<NodeSet, NodeSetParseError> {
         all_consuming(|i| self.expr(i))
             .parse(i)
             .map(|r| r.1)
@@ -99,12 +94,9 @@ impl<'a> Parser<'a> {
             })
     }
 
-    fn expr<T>(self, i: &str) -> IResult<&str, NodeSet<T>, CustomError<&str>>
-    where
-        T: IdRange,
-    {
+    fn expr(self, i: &str) -> IResult<&str, NodeSet, CustomError<&str>> {
         let (mut rest, _) = multispace0(i)?;
-        let mut union: Option<NodeSetBuilder<T>> = None;
+        let mut union: Option<NodeSetBuilder> = None;
         let mut op = None;
         let mut missing_op = false;
 
@@ -165,20 +157,14 @@ impl<'a> Parser<'a> {
     }
 
     /// Parses an expression which is between parentheses
-    fn nested_expr<T>(self, i: &str) -> IResult<&str, NodeSet<T>, CustomError<&str>>
-    where
-        T: IdRange,
-    {
+    fn nested_expr(self, i: &str) -> IResult<&str, NodeSet, CustomError<&str>> {
         match self.nested() {
             Ok(parser) => parser.expr(i),
             Err(e) => Err(nom::Err::Failure(CustomError::NodeSetError(e))),
         }
     }
 
-    fn term<'i, T>(self, i: &'i str) -> IResult<&'i str, Term<'i, T>, CustomError<&'i str>>
-    where
-        T: IdRange,
-    {
+    fn term<'i>(self, i: &'i str) -> IResult<&'i str, Term<'i>, CustomError<&'i str>> {
         alt((
             map(Self::plain_name, Term::Names),
             map(Self::rangeset, Term::Names),
@@ -258,14 +244,11 @@ impl<'a> Parser<'a> {
     ///
     /// With `whole`, the name must also be all of `i`. Returns what follows
     /// the name, or `None` if no node was added.
-    pub(crate) fn add_plain_name<'i, T>(
+    pub(crate) fn add_plain_name<'i>(
         i: &'i str,
-        builder: &mut NodeSetBuilder<T>,
+        builder: &mut NodeSetBuilder,
         whole: bool,
-    ) -> Option<&'i str>
-    where
-        T: IdRange,
-    {
+    ) -> Option<&'i str> {
         let mut names = [""; ROW_WIDTH];
         let mut ranks = [0; ROW_WIDTH];
         let mut len = 0;
@@ -304,10 +287,7 @@ impl<'a> Parser<'a> {
         Some(rest)
     }
 
-    fn nodeset_or_rangeset<T>(i: &str) -> IResult<&str, NodeSet<T>, CustomError<&str>>
-    where
-        T: IdRange,
-    {
+    fn nodeset_or_rangeset(i: &str) -> IResult<&str, NodeSet, CustomError<&str>> {
         map(alt((Self::nodeset, Self::rangeset)), Names::into_nodeset).parse(i)
     }
 
@@ -331,10 +311,7 @@ impl<'a> Parser<'a> {
         Self::set(i, false)
     }
 
-    fn sourceset<T>(i: &str) -> IResult<&str, NodeSet<T>, CustomError<&str>>
-    where
-        T: IdRange,
-    {
+    fn sourceset(i: &str) -> IResult<&str, NodeSet, CustomError<&str>> {
         map(|i| Self::set(i, true), Names::into_nodeset).parse(i)
     }
 
@@ -379,10 +356,7 @@ impl<'a> Parser<'a> {
     }
 
     #[auto_enum]
-    fn group<T>(self, i: &str) -> IResult<&str, NodeSet<T>, CustomError<&str>>
-    where
-        T: IdRange,
-    {
+    fn group(self, i: &str) -> IResult<&str, NodeSet, CustomError<&str>> {
         map(
             pair(
                 char('@'),
@@ -392,9 +366,9 @@ impl<'a> Parser<'a> {
                     alt((
                         map(tag("*"), |_| (None, None)),
                         |s| self.group_with_source(s),
-                        map(Self::nodeset_or_rangeset, |s: NodeSet<T>| (None, Some(s))),
+                        map(Self::nodeset_or_rangeset, |s: NodeSet| (None, Some(s))),
                     )),
-                    |(sources, groups)| -> Result<NodeSet<T>, NodeSetParseError> {
+                    |(sources, groups)| -> Result<NodeSet, NodeSetParseError> {
                         let Some(resolver) = self.resolver else {
                             return Ok(NodeSet::default());
                         };
@@ -436,13 +410,10 @@ impl<'a> Parser<'a> {
     }
 
     #[allow(clippy::type_complexity)]
-    fn group_with_source<T>(
+    fn group_with_source(
         self,
         i: &str,
-    ) -> IResult<&str, (Option<NodeSet<T>>, Option<NodeSet<T>>), CustomError<&str>>
-    where
-        T: IdRange,
-    {
+    ) -> IResult<&str, (Option<NodeSet>, Option<NodeSet>), CustomError<&str>> {
         alt((
             map(pair(Self::sourceset, tag(":*")), |source| {
                 (Some(source.0), None)
@@ -563,19 +534,16 @@ impl<'a> Parser<'a> {
 }
 
 /// What a term of an expression designates
-enum Term<'a, T> {
+enum Term<'a> {
     /// Nodes which share a base name
     Names(Names<'a>),
     /// The nodes of a group or of an expression between parentheses
-    Set(NodeSet<T>),
+    Set(NodeSet),
 }
 
-impl<T> Term<'_, T>
-where
-    T: IdRange,
-{
+impl Term<'_> {
     /// Adds the nodes of the term to a builder
-    fn add_to(self, builder: &mut NodeSetBuilder<T>) {
+    fn add_to(self, builder: &mut NodeSetBuilder) {
         match self {
             Term::Names(names) => names.add_to(builder),
             Term::Set(set) => builder.extend(&set),
@@ -583,7 +551,7 @@ where
     }
 
     /// Returns a builder which holds the nodes of the term
-    fn into_builder(self) -> NodeSetBuilder<T> {
+    fn into_builder(self) -> NodeSetBuilder {
         match self {
             Term::Names(names) => {
                 let mut builder = NodeSetBuilder::default();
@@ -595,7 +563,7 @@ where
     }
 
     /// Returns the nodes of the term
-    fn into_nodeset(self) -> NodeSet<T> {
+    fn into_nodeset(self) -> NodeSet {
         match self {
             Term::Names(names) => names.into_nodeset(),
             Term::Set(set) => set,
@@ -627,10 +595,7 @@ enum Names<'a> {
 
 impl Names<'_> {
     /// Adds the nodes to a builder
-    fn add_to<T>(self, builder: &mut NodeSetBuilder<T>)
-    where
-        T: IdRange,
-    {
+    fn add_to(self, builder: &mut NodeSetBuilder) {
         match &self {
             Names::Plain { id, .. } => builder.range_builder(&self).push(id.rank),
             Names::Pattern { components, .. } => match &components[..] {
@@ -644,7 +609,7 @@ impl Names<'_> {
                     let ranges = components
                         .iter()
                         .map(|(_, ids)| {
-                            let mut range = T::Builder::default();
+                            let mut range = IdRangeBuilder::default();
                             ids.add_to(&mut range);
                             range.build()
                         })
@@ -675,10 +640,7 @@ impl Names<'_> {
     }
 
     /// Returns the nodes
-    fn into_nodeset<T>(self) -> NodeSet<T>
-    where
-        T: IdRange,
-    {
+    fn into_nodeset(self) -> NodeSet {
         let mut builder = NodeSetBuilder::default();
         self.add_to(&mut builder);
         builder.into_nodeset()
@@ -741,7 +703,7 @@ enum Ids {
 
 impl Ids {
     /// Adds the ids to the builder of a range
-    fn add_to(&self, range: &mut impl IdRangeBuilder) {
+    fn add_to(&self, range: &mut IdRangeBuilder) {
         match self {
             Ids::Single(id) => range.push(id.rank),
             Ids::Ranges(ranges) => {
@@ -1071,15 +1033,12 @@ mod tests {
         let parser = Parser::default();
 
         assert_eq!(
-            parser
-                .parse::<crate::IdRangeIntervals>(&nested(MAX_NESTING))
-                .unwrap()
-                .to_string(),
+            parser.parse(&nested(MAX_NESTING)).unwrap().to_string(),
             "a1"
         );
         for depth in [MAX_NESTING + 1, 10_000] {
             assert!(matches!(
-                parser.parse::<crate::IdRangeIntervals>(&nested(depth)),
+                parser.parse(&nested(depth)),
                 Err(NodeSetParseError::Nesting)
             ));
         }
@@ -1100,16 +1059,10 @@ mod tests {
 
         let parser = Parser::with_resolver(&resolver, Some("source"));
 
-        assert_eq!(
-            parser
-                .parse::<crate::IdRangeIntervals>("@all")
-                .unwrap()
-                .to_string(),
-            "a[1-4],b1"
-        );
+        assert_eq!(parser.parse("@all").unwrap().to_string(), "a[1-4],b1");
         for expression in ["@loop", "@ping", "a1,(@pong)"] {
             assert!(matches!(
-                parser.parse::<crate::IdRangeIntervals>(expression),
+                parser.parse(expression),
                 Err(NodeSetParseError::Nesting)
             ));
         }
@@ -1132,18 +1085,13 @@ mod tests {
         let parser = Parser::with_resolver(&resolver, None);
 
         assert_eq!(
-            parser
-                .group::<crate::IdRangeIntervals>("@source:group1")
-                .unwrap()
-                .1
-                .iter()
-                .join(","),
+            parser.group("@source:group1").unwrap().1.iter().join(","),
             "a1,a2"
         );
 
         assert_eq!(
             parser
-                .group::<crate::IdRangeIntervals>("@source:group[1,2]")
+                .group("@source:group[1,2]")
                 .unwrap()
                 .1
                 .iter()
@@ -1152,18 +1100,13 @@ mod tests {
         );
 
         assert_eq!(
-            parser
-                .group::<crate::IdRangeIntervals>("@source:group:1")
-                .unwrap()
-                .1
-                .iter()
-                .join(","),
+            parser.group("@source:group:1").unwrap().1.iter().join(","),
             "a4,a5"
         );
 
         assert_eq!(
             parser
-                .group::<crate::IdRangeIntervals>("@source:group:[1,2]")
+                .group("@source:group:[1,2]")
                 .unwrap()
                 .1
                 .iter()
@@ -1173,7 +1116,7 @@ mod tests {
 
         assert_eq!(
             parser
-                .group::<crate::IdRangeIntervals>("@source:group:suffix")
+                .group("@source:group:suffix")
                 .unwrap()
                 .1
                 .iter()
@@ -1182,22 +1125,12 @@ mod tests {
         );
 
         assert_eq!(
-            parser
-                .group::<crate::IdRangeIntervals>("@source:[2-3]")
-                .unwrap()
-                .1
-                .iter()
-                .join(","),
+            parser.group("@source:[2-3]").unwrap().1.iter().join(","),
             "a10,a11,a12,a13"
         );
 
         assert_eq!(
-            parser
-                .group::<crate::IdRangeIntervals>("@source:04")
-                .unwrap()
-                .1
-                .iter()
-                .join(","),
+            parser.group("@source:04").unwrap().1.iter().join(","),
             "a14,a15"
         );
     }

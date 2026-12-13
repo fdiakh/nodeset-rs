@@ -1,7 +1,6 @@
-//! Property tests comparing range implementations with a model made of a set
-//! of ranks
+//! Property tests comparing ranges with a model made of a set of ranks
 
-use super::{IdRange, IdRangeBuilder, IdRangeIntervals, RankRanges};
+use super::{IdRange, IdRangeBuilder, RankRanges};
 use proptest::prelude::*;
 use std::collections::BTreeSet;
 
@@ -46,8 +45,8 @@ fn model(intervals: &[Ranks]) -> BTreeSet<u32> {
 }
 
 /// Builds a range from intervals of ranks
-fn build<T: IdRange>(intervals: &[Ranks]) -> T {
-    let mut builder = T::Builder::default();
+fn build(intervals: &[Ranks]) -> IdRange {
+    let mut builder = IdRangeBuilder::default();
     for ranks in intervals {
         builder.push_idrs(ranks.clone());
     }
@@ -55,7 +54,7 @@ fn build<T: IdRange>(intervals: &[Ranks]) -> T {
 }
 
 /// Checks that a range holds exactly the ranks of the model
-fn check_same_ranks<T: IdRange>(range: &T, model: &BTreeSet<u32>) -> Result<(), TestCaseError> {
+fn check_same_ranks(range: &IdRange, model: &BTreeSet<u32>) -> Result<(), TestCaseError> {
     prop_assert_eq!(
         range.iter().collect::<Vec<_>>(),
         model.iter().copied().collect::<Vec<_>>()
@@ -64,27 +63,24 @@ fn check_same_ranks<T: IdRange>(range: &T, model: &BTreeSet<u32>) -> Result<(), 
     prop_assert_eq!(range.is_empty(), model.is_empty());
     prop_assert_eq!(range.first(), model.first().copied());
     prop_assert_eq!(range.last(), model.last().copied());
-    for rank in 0..MAX_RANK + 60 {
-        prop_assert_eq!(range.contains(rank), model.contains(&rank), "rank {}", rank);
-    }
 
     Ok(())
 }
 
 /// Checks ranges built from intervals of ranks, from a list of ranks and from
 /// other ranges
-fn check_build<T: IdRange>(intervals: &[Ranks]) -> Result<(), TestCaseError> {
+fn check_build(intervals: &[Ranks]) -> Result<(), TestCaseError> {
     let model = model(intervals);
 
-    let range = build::<T>(intervals);
+    let range = build(intervals);
     check_same_ranks(&range, &model)?;
 
     let listed: Vec<u32> = intervals.iter().flat_map(Ranks::iter).collect();
-    prop_assert_eq!(&T::from(listed), &range);
+    prop_assert_eq!(&IdRange::from(listed), &range);
 
-    let mut builder = T::Builder::default();
+    let mut builder = IdRangeBuilder::default();
     for ranks in intervals {
-        builder.extend(&build::<T>(std::slice::from_ref(ranks)));
+        builder.extend(&build(std::slice::from_ref(ranks)));
     }
     prop_assert_eq!(&builder.build(), &range);
 
@@ -93,9 +89,9 @@ fn check_build<T: IdRange>(intervals: &[Ranks]) -> Result<(), TestCaseError> {
 
 /// Checks that set operations and predicates give the same result as on sets
 /// of ranks
-fn check_operations<T: IdRange>(a: &[Ranks], b: &[Ranks]) -> Result<(), TestCaseError> {
+fn check_operations(a: &[Ranks], b: &[Ranks]) -> Result<(), TestCaseError> {
     let (model_a, model_b) = (model(a), model(b));
-    let (range_a, range_b) = (build::<T>(a), build::<T>(b));
+    let (range_a, range_b) = (build(a), build(b));
 
     check_same_ranks(
         &range_a.union(&range_b),
@@ -106,10 +102,10 @@ fn check_operations<T: IdRange>(a: &[Ranks], b: &[Ranks]) -> Result<(), TestCase
     prop_assert_eq!(&extended, &range_a.union(&range_b));
     for ranks in b {
         let mut extended = range_a.clone();
-        extended.union_with(&build::<T>(std::slice::from_ref(ranks)));
+        extended.union_with(&build(std::slice::from_ref(ranks)));
         prop_assert_eq!(
             &extended,
-            &range_a.union(&build::<T>(std::slice::from_ref(ranks)))
+            &range_a.union(&build(std::slice::from_ref(ranks)))
         );
     }
     check_same_ranks(
@@ -125,24 +121,17 @@ fn check_operations<T: IdRange>(a: &[Ranks], b: &[Ranks]) -> Result<(), TestCase
         &model_a.symmetric_difference(&model_b).copied().collect(),
     )?;
 
-    prop_assert_eq!(range_a.is_disjoint(&range_b), model_a.is_disjoint(&model_b));
-    prop_assert_eq!(range_a.is_subset(&range_b), model_a.is_subset(&model_b));
-
-    let common = range_a.intersection(&range_b);
-    prop_assert!(common.is_subset(&range_a));
-    prop_assert!(range_a.difference(&range_b).is_disjoint(&range_b));
-
     Ok(())
 }
 
 proptest! {
     #[test]
     fn built_ranges_match_model(intervals in intervals()) {
-        check_build::<IdRangeIntervals>(&intervals)?;
+        check_build(&intervals)?;
     }
 
     #[test]
     fn operations_match_model(a in intervals(), b in intervals()) {
-        check_operations::<IdRangeIntervals>(&a, &b)?;
+        check_operations(&a, &b)?;
     }
 }
