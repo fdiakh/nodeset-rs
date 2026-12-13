@@ -81,10 +81,12 @@ char *ns_fold(struct NodeSet *nodeset, char **error);
 /**
  * Free an error string returned by any function in this library
  *
+ * Nothing is done if `error` is NULL.
+ *
  * # Safety
  *
- * `error` must be provided as returned by a function of this library and its
- * content must not have been modified
+ * `error` must be NULL or provided as returned by a function of this library
+ * and its content must not have been modified
  *
  */
 void ns_free_error(char *error);
@@ -92,10 +94,12 @@ void ns_free_error(char *error);
 /**
  * Free an iterator returned by `ns_iter()`
  *
+ * Nothing is done if `iter` is NULL.
+ *
  * # Safety
  *
- * `iter` must be provided as returned by `ns_iter()` and its content must not
- * have been modified
+ * `iter` must be NULL or provided as returned by `ns_iter()` and its content
+ * must not have been modified
  *
  */
 void ns_free_iter(struct NodeSetIter *iter);
@@ -103,10 +107,12 @@ void ns_free_iter(struct NodeSetIter *iter);
 /**
  * Free a node string returned by any function in this library
  *
+ * Nothing is done if `node` is NULL.
+ *
  * # Safety
  *
- * `node` must be provided as returned by a function of this library and its
- * content must not have been modified
+ * `node` must be NULL or provided as returned by a function of this library
+ * and its content must not have been modified
  *
  */
 void ns_free_node(char *node);
@@ -114,20 +120,25 @@ void ns_free_node(char *node);
 /**
  * Free a node array returned by `ns_list()`
  *
+ * Nothing is done if `nodes` is NULL.
+ *
  * # Safety
  *
- * Both `nodes` and `len` must be provided as returned by `ns_list()` and their
- * content must not have been modified
+ * `nodes` must be NULL, or both `nodes` and `len` must be provided as returned
+ * by `ns_list()` and their content must not have been modified
  *
  */
 void ns_free_node_list(char **nodes, size_t len);
 
 /**
- * Free a nodeset returned by `ns_parse()`
+ * Free a nodeset returned by this library
+ *
+ * Nothing is done if `nodeset` is NULL.
  *
  * # Safety
  *
- * `nodeset` must be a valid nodeset returned by this library.
+ * `nodeset` must be NULL or a valid nodeset returned by this library, which
+ * has not been freed and has no iterator left.
  *
  */
 void ns_free_nodeset(struct NodeSet *nodeset);
@@ -151,10 +162,11 @@ struct NodeSet *ns_intersection(struct NodeSet *nodeset1, struct NodeSet *nodese
 /**
  * Create an iterator over the nodes in a nodeset.
  *
- * `ns_iter()` returns a newly allocated iterator iterator over the nodes in
- * `nodeset`. nodeset.
+ * `ns_iter()` returns a newly allocated iterator over the nodes in `nodeset`.
  *
  * # Safety
+ *
+ * `nodeset` must be a valid nodeset returned by this library.
  *
  * The caller must free the iterator by calling `ns_free_iter()`. The nodeset
  * must not be freed until the iterator is freed.
@@ -210,6 +222,10 @@ int ns_iter_status(struct NodeSetIter *iter);
  *
  * # Safety
  *
+ * `nodeset` must point to a NUL-terminated string. `len` and `nodes` must
+ * point to writable memory. `error` must be NULL or point to a writable
+ * `char *`.
+ *
  * The caller must free the nodes array by calling `ns_free_node_list()` in
  * case of success.
  *
@@ -232,6 +248,9 @@ int ns_list(const char *nodeset, size_t *len, char ***nodes, char **error);
  * the error message unless NULL was passed.
  *
  * # Safety
+ *
+ * `nodeset` must point to a NUL-terminated string. `error` must be NULL or
+ * point to a writable `char *`.
  *
  * The caller must free the nodeset by calling `ns_free_nodeset()` in case of
  * success.

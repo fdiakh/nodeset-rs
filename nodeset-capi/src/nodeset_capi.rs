@@ -58,6 +58,9 @@ pub unsafe extern "C" fn init_default_resolver(error: *mut *mut c_char) -> c_int
 ///
 /// # Safety
 ///
+/// `nodeset` must point to a NUL-terminated string. `error` must be NULL or
+/// point to a writable `char *`.
+///
 /// The caller must free the nodeset by calling `ns_free_nodeset()` in case of
 /// success.
 ///
@@ -90,6 +93,10 @@ pub unsafe extern "C" fn ns_parse(nodeset: *const c_char, error: *mut *mut c_cha
 /// containing the error message unless NULL was passed.
 ///
 /// # Safety
+///
+/// `nodeset` must point to a NUL-terminated string. `len` and `nodes` must
+/// point to writable memory. `error` must be NULL or point to a writable
+/// `char *`.
 ///
 /// The caller must free the nodes array by calling `ns_free_node_list()` in
 /// case of success.
@@ -284,10 +291,11 @@ impl<'a> NodeSetIter<'a> {
 #[unsafe(no_mangle)]
 /// Create an iterator over the nodes in a nodeset.
 ///
-/// `ns_iter()` returns a newly allocated iterator iterator over the nodes in
-/// `nodeset`. nodeset.
+/// `ns_iter()` returns a newly allocated iterator over the nodes in `nodeset`.
 ///
 /// # Safety
+///
+/// `nodeset` must be a valid nodeset returned by this library.
 ///
 /// The caller must free the iterator by calling `ns_free_iter()`. The nodeset
 /// must not be freed until the iterator is freed.
@@ -376,27 +384,35 @@ unsafe fn ffi_error(rust_error: impl std::fmt::Debug, c_error: *mut *mut c_char)
 }
 
 #[unsafe(no_mangle)]
-/// Free a nodeset returned by `ns_parse()`
+/// Free a nodeset returned by this library
+///
+/// Nothing is done if `nodeset` is NULL.
 ///
 /// # Safety
 ///
-/// `nodeset` must be a valid nodeset returned by this library.
+/// `nodeset` must be NULL or a valid nodeset returned by this library, which
+/// has not been freed and has no iterator left.
 ///
 pub unsafe extern "C" fn ns_free_nodeset(nodeset: *mut NodeSet) {
-    unsafe {
-        let _ = Box::from_raw(nodeset);
-    };
+    if !nodeset.is_null() {
+        drop(unsafe { Box::from_raw(nodeset) });
+    }
 }
 
 #[unsafe(no_mangle)]
 /// Free a node array returned by `ns_list()`
 ///
+/// Nothing is done if `nodes` is NULL.
+///
 /// # Safety
 ///
-/// Both `nodes` and `len` must be provided as returned by `ns_list()` and their
-/// content must not have been modified
+/// `nodes` must be NULL, or both `nodes` and `len` must be provided as returned
+/// by `ns_list()` and their content must not have been modified
 ///
 pub unsafe extern "C" fn ns_free_node_list(nodes: *mut *mut c_char, len: usize) {
+    if nodes.is_null() {
+        return;
+    }
     for node in unsafe { Vec::from_raw_parts(nodes, len, len) } {
         unsafe {
             let _ = CString::from_raw(node);
@@ -407,46 +423,52 @@ pub unsafe extern "C" fn ns_free_node_list(nodes: *mut *mut c_char, len: usize) 
 #[unsafe(no_mangle)]
 /// Free an error string returned by any function in this library
 ///
+/// Nothing is done if `error` is NULL.
+///
 /// # Safety
 ///
-/// `error` must be provided as returned by a function of this library and its
-/// content must not have been modified
+/// `error` must be NULL or provided as returned by a function of this library
+/// and its content must not have been modified
 ///
 pub unsafe extern "C" fn ns_free_error(error: *mut c_char) {
-    unsafe {
-        if !error.is_null() {
-            let _ = CString::from_raw(error);
-        }
-    };
+    if !error.is_null() {
+        drop(unsafe { CString::from_raw(error) });
+    }
 }
 
 #[unsafe(no_mangle)]
 /// Free a node string returned by any function in this library
 ///
+/// Nothing is done if `node` is NULL.
+///
 /// # Safety
 ///
-/// `node` must be provided as returned by a function of this library and its
-/// content must not have been modified
+/// `node` must be NULL or provided as returned by a function of this library
+/// and its content must not have been modified
 ///
 pub unsafe extern "C" fn ns_free_node(node: *mut c_char) {
-    unsafe {
-        let _ = CString::from_raw(node);
-    };
+    if !node.is_null() {
+        drop(unsafe { CString::from_raw(node) });
+    }
 }
 
 #[unsafe(no_mangle)]
 /// Free an iterator returned by `ns_iter()`
 ///
+/// Nothing is done if `iter` is NULL.
+///
 /// # Safety
 ///
-/// `iter` must be provided as returned by `ns_iter()` and its content must not
-/// have been modified
+/// `iter` must be NULL or provided as returned by `ns_iter()` and its content
+/// must not have been modified
 ///
 pub unsafe extern "C" fn ns_free_iter(iter: *mut NodeSetIter<'static>) {
-    unsafe {
-        let nsiter = Box::from_raw(iter);
-        let _ = Box::from_raw(nsiter.iter);
-    };
+    if !iter.is_null() {
+        unsafe {
+            let nsiter = Box::from_raw(iter);
+            drop(Box::from_raw(nsiter.iter));
+        }
+    }
 }
 
 #[cfg(test)]
@@ -614,6 +636,17 @@ mod tests {
         }
 
         unsafe { ns_free_nodeset(nodeset) };
+    }
+
+    #[test]
+    fn test_ns_free_null() {
+        unsafe {
+            ns_free_nodeset(std::ptr::null_mut());
+            ns_free_node_list(std::ptr::null_mut(), 0);
+            ns_free_error(std::ptr::null_mut());
+            ns_free_node(std::ptr::null_mut());
+            ns_free_iter(std::ptr::null_mut());
+        }
     }
 
     #[test]
