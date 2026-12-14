@@ -331,11 +331,17 @@ impl NodeSet {
     /// Returns the number of elements in the set, or `usize::MAX` if it is
     /// larger
     pub fn len(&self) -> usize {
-        self.bases.values().fold(0, |len: usize, set| {
-            len.saturating_add(match set {
+        self.checked_len().unwrap_or(usize::MAX)
+    }
+
+    /// Returns the number of elements in the set, or `None` if it is larger
+    /// than `usize::MAX`
+    pub fn checked_len(&self) -> Option<usize> {
+        self.bases.values().try_fold(0, |len: usize, set| {
+            len.checked_add(match set {
                 IdSetKind::None => 1,
                 IdSetKind::Single(set) => set.len(),
-                IdSetKind::Multiple(set) => set.len(),
+                IdSetKind::Multiple(set) => set.checked_len()?,
             })
         })
     }
@@ -1898,20 +1904,27 @@ mod tests {
     }
 
     #[test]
-    fn test_nodeset_len_saturates() {
-        let nodes = "x[0-400000000]y[0-400000000]z[0-400000000]";
-        let ns = set(nodes);
+    fn test_nodeset_len_huge() {
+        let plane = "[0-3100000000]y[0-3100000000]";
+        let planes = format!("p{plane},q{plane}");
+        for nodes in [HUGE_SET, planes.as_str()] {
+            let ns = set(nodes);
 
-        assert_eq!(ns.len(), usize::MAX);
-        assert_eq!(
-            set("x[0-400000000]y[0-400000000]").len(),
-            400000001 * 400000001
-        );
-        assert!(matches!(
-            ns.contains(nodes),
-            Err(NodeSetParseError::NodeName(_))
-        ));
+            assert_eq!(ns.checked_len(), None, "{nodes}");
+            assert_eq!(ns.len(), usize::MAX, "{nodes}");
+            assert!(matches!(
+                ns.contains(nodes),
+                Err(NodeSetParseError::NodeName(_))
+            ));
+        }
+
+        let ns = set("x[0-400000000]y[0-400000000]");
+        assert_eq!(ns.checked_len(), Some(400000001 * 400000001));
+        assert_eq!(ns.len(), 400000001 * 400000001);
     }
+
+    /// Set which has more than `usize::MAX` nodes
+    const HUGE_SET: &str = "x[0-400000000]y[0-400000000]z[0-400000000]";
 
     fn has(ns: &NodeSet, node: &str) -> bool {
         ns.contains(node)

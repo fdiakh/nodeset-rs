@@ -50,12 +50,12 @@ impl<'a> IdRangeProduct {
         products
     }
 
-    /// Returns the number of nodes of the product, or `usize::MAX` if it is
-    /// larger
-    fn len(&self) -> usize {
+    /// Returns the number of nodes of the product, or `None` if it is larger
+    /// than `usize::MAX`
+    fn checked_len(&self) -> Option<usize> {
         self.ranges
             .iter()
-            .fold(1, |len: usize, range| len.saturating_mul(range.len()))
+            .try_fold(1, |len: usize, range| len.checked_mul(range.len()))
     }
 
     /// Returns whether the product holds the node whose ids are `ids`, one
@@ -132,12 +132,12 @@ impl IdSet {
         self.products.extend(&other.products);
     }
 
-    /// Returns the number of nodes of the set, or `usize::MAX` if it is
-    /// larger
-    pub fn len(&self) -> usize {
-        self.products()
-            .iter()
-            .fold(0, |len: usize, product| len.saturating_add(product.len()))
+    /// Returns the number of nodes of the set, or `None` if it is larger
+    /// than `usize::MAX`
+    pub fn checked_len(&self) -> Option<usize> {
+        self.products().iter().try_fold(0, |len: usize, product| {
+            len.checked_add(product.checked_len()?)
+        })
     }
 
     /// Folds the set into products which hold each of its nodes once
