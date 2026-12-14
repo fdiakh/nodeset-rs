@@ -32,13 +32,49 @@ pub(crate) enum IdSetKind {
 }
 
 #[derive(Debug, Clone)]
+/// An iterator over nodes in a `NodeSet` which knows how many remain
+///
+/// This iterator is created by the `iter_exact` method on `NodeSet`.
+pub struct ExactNodeSetIter<'a> {
+    /// Iterator which gives the nodes
+    nodes: NodeSetIter<'a>,
+    /// Number of nodes of the set
+    len: usize,
+}
+
+impl ExactNodeSetIter<'_> {
+    /// Returns the name of the next node as UTF-8 bytes
+    ///
+    /// The name is only valid until the next call, which allows to go through
+    /// the names of a set without allocating memory for each of them.
+    pub fn next_bytes(&mut self) -> Option<&[u8]> {
+        self.nodes.next_bytes()
+    }
+}
+
+impl Iterator for ExactNodeSetIter<'_> {
+    type Item = String;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        self.nodes.next()
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        let remaining = self.len - self.nodes.yielded;
+        (remaining, Some(remaining))
+    }
+}
+
+impl ExactSizeIterator for ExactNodeSetIter<'_> {}
+
+#[derive(Debug, Clone)]
 /// An iterator over nodes in a `NodeSet`
 ///
 /// This iterator is created by the `iter` method on `NodeSet`.
 pub struct NodeSetIter<'a> {
     /// Set whose nodes are iterated
     set: &'a NodeSet,
-    /// Number of nodes returned so far
+    /// Number of nodes returned so far, or `usize::MAX` if it is larger
     yielded: usize,
     /// Remaining base names of the set
     dim_iter: std::collections::btree_map::Iter<'a, NodeSetDimensions, IdSetKind>,
@@ -96,7 +132,7 @@ impl<'a> NodeSetIter<'a> {
             };
         }
 
-        self.yielded += 1;
+        self.yielded = self.yielded.saturating_add(1);
         self.names.as_ref().map(|names| names.name.as_slice())
     }
 }
@@ -110,12 +146,15 @@ impl Iterator for NodeSetIter<'_> {
     }
 
     fn size_hint(&self) -> (usize, Option<usize>) {
-        let remaining = self.set.len() - self.yielded;
-        (remaining, Some(remaining))
+        match self.set.checked_len() {
+            Some(len) => {
+                let remaining = len - self.yielded;
+                (remaining, Some(remaining))
+            }
+            None => (usize::MAX - self.yielded, None),
+        }
     }
 }
-
-impl ExactSizeIterator for NodeSetIter<'_> {}
 
 impl<'a> IntoIterator for &'a NodeSet {
     type Item = String;
@@ -390,6 +429,15 @@ impl NodeSet {
     /// Returns an iterator over all elements of the set
     pub fn iter(&self) -> NodeSetIter<'_> {
         NodeSetIter::new(self)
+    }
+
+    /// Returns an iterator over all elements of the set which knows how many
+    /// remain, or `None` if the set has more than `usize::MAX` elements
+    pub fn iter_exact(&self) -> Option<ExactNodeSetIter<'_>> {
+        Some(ExactNodeSetIter {
+            nodes: self.iter(),
+            len: self.checked_len()?,
+        })
     }
 
     /// Folds and deduplicates the internal representation of the set
@@ -1775,16 +1823,37 @@ mod tests {
     }
 
     #[test]
-    fn test_nodeset_iter_len() {
-        for ns in [
-            "a[1-5,8]",
-            "r[1-2]c[1-3],r5c7",
-            "a,b,c",
-            "a[1-2],r1c[1-2],z",
-            "",
-        ] {
+    fn test_nodeset_iter_size_hint() {
+        for ns in SMALL_SETS {
             let ns = set(ns);
             let mut nodes = ns.iter();
+            for remaining in (1..=ns.len()).rev() {
+                assert_eq!(nodes.size_hint(), (remaining, Some(remaining)));
+                assert!(nodes.next().is_some());
+            }
+            assert_eq!(nodes.size_hint(), (0, Some(0)));
+            assert!(nodes.next().is_none());
+            assert_eq!(nodes.size_hint(), (0, Some(0)));
+        }
+    }
+
+    #[test]
+    fn test_nodeset_iter_size_hint_huge() {
+        let ns = set(HUGE_SET);
+        let mut nodes = ns.iter();
+
+        assert_eq!(nodes.size_hint(), (usize::MAX, None));
+        assert_eq!(nodes.by_ref().take(3).count(), 3);
+        assert_eq!(nodes.size_hint(), (usize::MAX - 3, None));
+    }
+
+    #[test]
+    fn test_nodeset_iter_exact() {
+        for ns in SMALL_SETS {
+            let ns = set(ns);
+            let mut nodes = ns.iter_exact().expect("the set should be countable");
+            assert!(nodes.clone().eq(ns.iter()));
+
             for remaining in (1..=ns.len()).rev() {
                 assert_eq!(nodes.len(), remaining);
                 assert!(nodes.next().is_some());
@@ -1793,6 +1862,11 @@ mod tests {
             assert!(nodes.next().is_none());
             assert_eq!(nodes.len(), 0);
         }
+    }
+
+    #[test]
+    fn test_nodeset_iter_exact_huge() {
+        assert!(set(HUGE_SET).iter_exact().is_none());
     }
 
     #[test]
@@ -1922,6 +1996,15 @@ mod tests {
         assert_eq!(ns.checked_len(), Some(400000001 * 400000001));
         assert_eq!(ns.len(), 400000001 * 400000001);
     }
+
+    /// Sets of a few nodes, with and without ids
+    const SMALL_SETS: [&str; 5] = [
+        "a[1-5,8]",
+        "r[1-2]c[1-3],r5c7",
+        "a,b,c",
+        "a[1-2],r1c[1-2],z",
+        "",
+    ];
 
     /// Set which has more than `usize::MAX` nodes
     const HUGE_SET: &str = "x[0-400000000]y[0-400000000]z[0-400000000]";
