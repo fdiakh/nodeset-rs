@@ -41,6 +41,8 @@ int init_default_resolver(char **error);
 /**
  * Count the number of nodes in a nodeset
  *
+ * Returns `SIZE_MAX` if the nodeset has at least that many nodes.
+ *
  * # Safety
  *
  * `nodeset` must be a valid nodeset returned by this library.

@@ -91,7 +91,10 @@ fn run() -> Result<()> {
         }
         Commands::Count { nodeset } => {
             let nodeset = nodeset_argument(nodeset)?;
-            writeln!(io::stdout(), "{}", nodeset.len())?;
+            let count = nodeset
+                .checked_len()
+                .ok_or_else(|| eyre::eyre!("the nodeset has more than {} nodes", usize::MAX))?;
+            writeln!(io::stdout(), "{count}")?;
         }
         Commands::Groups {
             all_sources,

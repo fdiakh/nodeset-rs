@@ -17,6 +17,10 @@ name = "ns"
 path = "src/main.rs"
 required-features = ["cli"]
 
+[[test]]
+name = "cli"
+required-features = ["cli"]
+
 [features]
 default = ["cli"]
 cli = ["dep:clap", "dep:eyre", "dep:env_logger", "log/release_max_level_debug"]
