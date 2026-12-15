@@ -290,6 +290,19 @@ impl<'a> Parser<'a> {
         Some(rest)
     }
 
+    /// Returns the set of the node which `node` designates, or `None` if it
+    /// is anything but names and ids which designate one node
+    ///
+    /// The ranges of `node` are not expanded: the cost of this function only
+    /// depends on the length of `node`.
+    pub(crate) fn single_node(node: &str) -> Option<NodeSet> {
+        let (_, names) = all_consuming(alt((Self::plain_name, Self::rangeset, Self::nodeset)))
+            .parse(node)
+            .ok()?;
+
+        names.is_single().then(|| names.into_nodeset())
+    }
+
     /// Splits a node name into its base name and the ranks of its ids, if
     /// this name has no bracket, starts with a letter or a symbol and has at
     /// most `ROW_WIDTH` ids
@@ -634,6 +647,18 @@ enum Names<'a> {
 }
 
 impl Names<'_> {
+    /// Returns whether the names are those of one node, which only takes
+    /// ranges of one id
+    fn is_single(&self) -> bool {
+        match self {
+            Names::Plain { .. } => true,
+            Names::Pattern { components, .. } => components.iter().all(|(_, ids)| match ids {
+                Ids::Single(_) => true,
+                Ids::Ranges(ranges) => matches!(&ranges[..], [range] if range.is_single()),
+            }),
+        }
+    }
+
     /// Adds the nodes to a builder
     fn add_to(self, builder: &mut NodeSetBuilder) {
         match &self {
@@ -1097,6 +1122,31 @@ mod tests {
         assert!(parser(" abcdefg").is_err());
         assert_eq!(parser("a_b-c.d+j/2efg").unwrap(), ("2efg", "a_b-c.d+j/"));
         assert!(parser("0ef").is_err());
+    }
+
+    #[test]
+    fn test_single_node() {
+        for node in ["3", "a1", "1a", "a1b2c3d4e5", "5-1"] {
+            assert_eq!(
+                Parser::single_node(node).map(|set| set.to_string()),
+                Some(node.to_string()),
+                "'{node}' should designate one node"
+            );
+        }
+        for expression in [
+            "1-5",
+            "0-9/3",
+            "a[1-2]",
+            "a[1]b[1-2]",
+            "a1,a2",
+            "@g",
+            "(a1)",
+        ] {
+            assert!(
+                Parser::single_node(expression).is_none(),
+                "'{expression}' should not designate one node"
+            );
+        }
     }
 
     #[test]

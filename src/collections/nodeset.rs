@@ -444,10 +444,8 @@ impl NodeSet {
     /// Fails with `NodeSetParseError::NodeName` if `node` is not the name of
     /// one node.
     fn contains_parsed(&self, node: &str) -> Result<bool, NodeSetParseError> {
-        match Parser::default().parse(node) {
-            Ok(parsed) if parsed.len() == 1 && parsed.to_string() == node => {
-                Ok(!parsed.intersection(self).is_empty())
-            }
+        match Parser::single_node(node) {
+            Some(parsed) if parsed.to_string() == node => Ok(!parsed.intersection(self).is_empty()),
             _ => Err(NodeSetParseError::NodeName(node.to_string())),
         }
     }
@@ -1995,7 +1993,18 @@ mod tests {
             "a1 ",
         ] {
             assert!(
-                matches!(ns.contains(node), Err(NodeSetParseError::NodeName(name)) if name == node),
+                is_refused(&ns, node),
+                "'{node}' should not be accepted as a node name"
+            );
+        }
+    }
+
+    #[test]
+    fn test_nodeset_contains_ranges() {
+        let ns = set("a[0-9],a[0-9]7,[0-9],3-3");
+        for node in ["a[0-9/2]", "0-9/2", "a[0-9]7", "3-3"] {
+            assert!(
+                is_refused(&ns, node),
                 "'{node}' should not be accepted as a node name"
             );
         }
@@ -2066,6 +2075,12 @@ mod tests {
     fn has(ns: &NodeSet, node: &str) -> bool {
         ns.contains(node)
             .expect("the string should be the name of a node")
+    }
+
+    /// Returns whether `ns` refuses to tell if it holds `node`, as it is not
+    /// the name of a node
+    fn is_refused(ns: &NodeSet, node: &str) -> bool {
+        matches!(ns.contains(node), Err(NodeSetParseError::NodeName(name)) if name == node)
     }
 
     fn set(ns: &str) -> NodeSet {
