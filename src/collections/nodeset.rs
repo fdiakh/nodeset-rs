@@ -455,19 +455,28 @@ impl NodeSet {
     /// Adds the nodes of a nodeset expression such as `node1` or
     /// `node[1-5],login2` to the set
     ///
-    /// Groups are resolved with the global resolver. The set is left
-    /// unchanged if the expression is invalid.
+    /// Groups are resolved with the global resolver.
     ///
-    /// A `NodeSetBuilder` is faster when many nodes are added before the set
-    /// is used.
+    /// The set is folded at each call. [`NodeSet::into_builder`] makes
+    /// incremental updates cheaper by folding the set once, after the last
+    /// of them.
+    ///
+    /// # Errors
+    ///
+    /// Fails if the expression is invalid. The set is then left as it was:
+    /// none of the nodes of the expression is added.
     pub fn insert(&mut self, nodes: &str) -> Result<(), NodeSetParseError> {
         self.union_with(&nodes.parse()?);
 
         Ok(())
     }
 
-    /// Returns a builder which holds the nodes of the set, to add many nodes
-    /// to it
+    /// Returns a builder which holds the nodes of the set, to make
+    /// incremental updates to it without folding it at each of them
+    ///
+    /// The nodes added to the builder are folded with those of the set once,
+    /// when the builder is turned back into a set, where [`NodeSet::insert`]
+    /// folds the set each time it is called.
     pub fn into_builder(self) -> NodeSetBuilder {
         NodeSetBuilder::from(self)
     }
@@ -633,11 +642,18 @@ impl NodeSet {
     }
 }
 
-/// A node set under construction
+/// A builder which collects nodes and folds them into a `NodeSet` on request
 ///
-/// Nodes can be added in any order and at a low cost, as the set is only
-/// sorted and folded when the builder is turned into a `NodeSet`. This makes
-/// it the fastest way to add many nodes which are not known upfront:
+/// [`NodeSet::insert`] folds the set each time it is called, at a cost which
+/// grows with the size of the set. When nodes are added through many
+/// successive updates, a builder avoids this cost: [`push`](Self::push) only
+/// records the nodes, in any order, and they are sorted and folded once, when
+/// [`into_nodeset`](Self::into_nodeset) returns the set.
+/// [`NodeSet::into_builder`] returns a builder to update an existing set.
+///
+/// The builder keeps a record of each update until it returns the set, so
+/// its memory grows with the number of updates, including those which add
+/// nodes it already holds.
 ///
 /// ```rust
 /// use nodeset::{NodeSet, NodeSetBuilder};
@@ -685,6 +701,7 @@ impl Default for NodeSetBuilder {
     }
 }
 
+/// Returns a builder which holds the nodes of a set
 impl From<NodeSet> for NodeSetBuilder {
     fn from(set: NodeSet) -> Self {
         Self {
@@ -696,6 +713,7 @@ impl From<NodeSet> for NodeSetBuilder {
     }
 }
 
+/// Returns the set of all the nodes which were added to a builder
 impl From<NodeSetBuilder> for NodeSet {
     fn from(builder: NodeSetBuilder) -> Self {
         builder.into_nodeset()
@@ -711,8 +729,12 @@ impl NodeSetBuilder {
     /// Adds the nodes of a nodeset expression such as `node1` or
     /// `node[1-5],login2`
     ///
-    /// Groups are resolved with the global resolver. Nothing is added if the
-    /// expression is invalid.
+    /// Groups are resolved with the global resolver.
+    ///
+    /// # Errors
+    ///
+    /// Fails if the expression is invalid. The builder is then left as it
+    /// was: none of the nodes of the expression is added.
     pub fn push(&mut self, nodes: &str) -> Result<(), NodeSetParseError> {
         if Parser::add_plain_name(nodes, self, true).is_none() {
             self.extend(&nodes.parse()?);
@@ -835,6 +857,9 @@ impl NodeSetBuilder {
     }
 
     /// Returns the set of all the nodes which were added
+    ///
+    /// The nodes are sorted and folded by this call, whose cost grows with
+    /// the number of updates which the builder received.
     pub fn into_nodeset(mut self) -> NodeSet {
         for (dimname, ids) in self.pending {
             let ids = match ids {
