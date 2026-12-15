@@ -330,6 +330,8 @@ impl BitXor<&NodeSet> for &NodeSet {
 }
 
 /// Adds the nodes of each set
+///
+/// The set is folded once, after the nodes of the last set are added.
 impl Extend<NodeSet> for NodeSet {
     fn extend<I: IntoIterator<Item = NodeSet>>(&mut self, sets: I) {
         self.extend_from(sets);
@@ -337,6 +339,8 @@ impl Extend<NodeSet> for NodeSet {
 }
 
 /// Adds the nodes of each set
+///
+/// The set is folded once, after the nodes of the last set are added.
 impl<'a> Extend<&'a NodeSet> for NodeSet {
     fn extend<I: IntoIterator<Item = &'a NodeSet>>(&mut self, sets: I) {
         self.extend_from(sets);
@@ -344,6 +348,9 @@ impl<'a> Extend<&'a NodeSet> for NodeSet {
 }
 
 /// Returns the union of all sets
+///
+/// The sets are folded together once, where successive calls to
+/// [`NodeSet::union`] fold their result each time.
 impl FromIterator<NodeSet> for NodeSet {
     fn from_iter<I: IntoIterator<Item = NodeSet>>(sets: I) -> Self {
         let mut union = NodeSet::new();
@@ -353,6 +360,25 @@ impl FromIterator<NodeSet> for NodeSet {
 }
 
 /// Returns the union of all sets
+///
+/// The sets are folded together once, where successive calls to
+/// [`NodeSet::union`] fold their result each time:
+///
+/// ```rust
+/// use nodeset::NodeSet;
+///
+/// fn main() -> Result<(), Box<dyn std::error::Error>> {
+///     let racks: Vec<NodeSet> = vec![
+///         "r1n[1-4]".parse()?,
+///         "r2n[1-4]".parse()?,
+///         "r3n[1-4]".parse()?,
+///     ];
+///     let all: NodeSet = racks.iter().collect();
+///     assert_eq!(all.to_string(), "r[1-3]n[1-4]");
+///
+///     Ok(())
+/// }
+/// ```
 impl<'a> FromIterator<&'a NodeSet> for NodeSet {
     fn from_iter<I: IntoIterator<Item = &'a NodeSet>>(sets: I) -> Self {
         let mut union = NodeSet::new();
@@ -511,6 +537,9 @@ impl NodeSet {
     }
 
     /// Returns a new set containing elements found in `self` and `other`
+    ///
+    /// To unite more than two sets, `collect` an iterator over them: they
+    /// are folded together once.
     pub fn union(&self, other: &Self) -> Self {
         let mut dimnames = BTreeMap::<NodeSetDimensions, IdSetKind>::new();
         for (dimname, set) in self.bases.iter() {
