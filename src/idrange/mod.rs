@@ -148,6 +148,11 @@ pub struct AffixIdRangeStep {
 }
 
 impl AffixIdRangeStep {
+    /// Returns whether the range has one id
+    pub(crate) fn is_single(&self) -> bool {
+        self.idrs.start == self.idrs.end
+    }
+
     /// Create a new AffixIdRangeStep
     ///
     /// # Arguments
