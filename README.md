@@ -77,10 +77,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     assert_eq!((&a - &b).to_string(), "node[1-3]"); // difference
     assert_eq!((&a ^ &b).to_string(), "node[1-3,7-9]"); // symmetric difference
 
-    // The union of any number of sets
-    let all: NodeSet = [&a, &b].into_iter().collect();
-    assert_eq!(all.to_string(), "node[1-9]");
-
     Ok(())
 }
 ```
