@@ -135,7 +135,7 @@ Projects that want to depend on the Rust library without pulling in the `ns`
 command-line dependencies can disable default features:
 
 ```toml
-nodeset = { version = "0.6", default-features = false }
+nodeset = { version = "0.7", default-features = false }
 ```
 
 # C bindings
