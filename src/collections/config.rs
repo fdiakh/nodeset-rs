@@ -34,7 +34,8 @@ static CONFIG_PATHS: &[&str] = &[
 /// use nodeset::{NodeSet, Resolver};
 ///
 /// fn main() -> Result<(), Box<dyn std::error::Error>> {
-///     Resolver::set_global(Resolver::from_config()?).unwrap();
+///     Resolver::set_global(Resolver::from_config()?)
+///         .map_err(|_| "the global resolver is already set")?;
 ///
 ///     let ns: NodeSet = "@group".parse()?;
 ///
@@ -115,7 +116,10 @@ impl Resolver {
 
     /// Set the global resolver to use for parsing NodeSet using the FromStr trait
     ///
-    /// Returns an error if the global resolver is already set
+    /// # Errors
+    ///
+    /// Fails if the global resolver is already set, which is the only possible
+    /// failure. `resolver` is then returned as the error.
     pub fn set_global(resolver: Resolver) -> Result<(), Resolver> {
         GLOBAL_RESOLVER.set(resolver)?;
 
