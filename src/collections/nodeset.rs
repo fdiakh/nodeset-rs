@@ -1104,7 +1104,7 @@ pub enum ConfigurationError {
 /// Errors that may happen when parsing nodesets
 #[derive(thiserror::Error, Debug)]
 pub enum NodeSetParseError {
-    /// An error occurred while parsing an integer.
+    /// A range of ids is invalid, such as `[9-2]` or `[2-9/0]`.
     #[error("invalid range")]
     RangeError(#[from] RangeStepError),
 
